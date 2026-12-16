@@ -1,76 +1,3 @@
---[[
-    XELIB
-    A minimal, sharp-looking Roblox interface library.
-
-    This library ships no Settings tab, no config files, no theme editor and no
-    background effects. Everything is configured by the script that creates the
-    window, and anything user-facing you build yourself with the same elements.
-
-    Example:
-
-        local Library = loadstring(game:HttpGet("..."))()
-
-        local Window = Library:MakeWindow({
-            Name = "Nexus",
-            SubTitle = "v1.4.0",
-            Theme = {
-                Accent = Color3.fromRGB(124, 96, 255),
-            },
-            ToggleKey = Enum.KeyCode.RightControl,
-        })
-
-        local Main = Window:AddTab("Main")
-        Main:AddSection("COMBAT")
-        Main:AddToggle("Aimbot", false, function(state)
-            print("aimbot", state)
-        end)
-        Main:AddSlider("FOV", 10, 360, 90, function(value)
-            print("fov", value)
-        end)
-
-        local Settings = Window:AddTab("Settings")
-        Settings:AddColorPicker("Accent", Color3.fromRGB(124, 96, 255), function(color)
-            Window:SetAccent(color)
-        end)
-
-    Window methods:
-        Window:AddTab(name[, description])
-        Window:MakeTab({ Name, Icon, Description })
-        Window:Notify(title, message[, duration])
-        Window:SetTheme(partialTheme)
-        Window:SetAccent(color)
-        Window:SetToggleKey(keyCode)
-        Window:SetDisplayOrder(order)
-        Window:SelectTab(indexOrName)
-        Window:GetActiveTab()
-        Window:IsOpen()
-        Window:Toggle([force])
-        Window:Destroy()
-
-    Tab methods:
-        Tab:AddSection(text)
-        Tab:AddDivider()
-        Tab:AddLabel(text)
-        Tab:AddParagraph(title, body)
-        Tab:AddButton(text, callback[, description][, style])
-        Tab:AddToggle(text, default, callback[, description][, stateLabels])
-        Tab:AddSlider(text, min, max, default, callback[, description][, step][, format])
-        Tab:AddDropdown(text, options, callback[, description])
-        Tab:AddInput(text, default, callback[, description])
-        Tab:AddKeybind(text, defaultKey, callback[, description])
-        Tab:AddColorPicker(text, defaultColor, callback[, description])
-
-    Interactive elements return a handle, so their value can be read or set
-    from outside the UI:
-
-        local fov = Main:AddSlider("FOV", 10, 360, 90, onFovChange)
-        fov:Set(120)
-        print(fov:Get())
-
-    Handles expose Set(value[, silent]) and Get(). Dropdowns also expose
-    SetOptions(list) and Open() / Close(); every handle carries .Row.
-]]
-
 local XELIB = {}
 XELIB.__index = XELIB
 
@@ -97,8 +24,6 @@ local function getPlayerGui()
     end
     return PlayerGui
 end
-
--- Layout ---------------------------------------------------------------------
 
 local HEADER_HEIGHT = 54
 local SIDEBAR_WIDTH = 174
@@ -128,8 +53,6 @@ local DEFAULT_THEME = {
     Danger = Color3.fromRGB(237, 96, 96),
     Success = Color3.fromRGB(84, 201, 145),
 }
-
--- Helpers --------------------------------------------------------------------
 
 local RNG = Random.new()
 
@@ -198,8 +121,6 @@ local function getSafeParent()
     return playerGui or CoreGui
 end
 
--- Ask the executor to protect the GUI from game-side scanning/destruction.
--- Every variant is optional and failures are ignored.
 local function protectGui(gui)
     if not gui then
         return false
