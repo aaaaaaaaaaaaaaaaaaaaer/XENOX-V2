@@ -291,8 +291,6 @@ local function makeDraggable(frame, handle, gui, connections)
     end))
 end
 
--- Window ---------------------------------------------------------------------
-
 function XELIB:MakeWindow(config)
     config = config or {}
 
@@ -337,6 +335,20 @@ function XELIB:MakeWindow(config)
         windowSize = UDim2.fromOffset(720, 470)
     end
 
+    local function detectMobileDevice()
+        local ok, mobile = pcall(function()
+            if not UserInputService.TouchEnabled then
+                return false
+            end
+            if UserInputService:IsTenFootInterface() then
+                return false
+            end
+            return not UserInputService.MouseEnabled or not UserInputService.KeyboardEnabled
+        end)
+        return ok and mobile == true
+    end
+    local isMobile = config.Mobile ~= false and detectMobileDevice()
+
     local isOpen = true
     local isMinimized = false
     local minimizedSize = nil
@@ -372,8 +384,6 @@ function XELIB:MakeWindow(config)
             end
         end
     end
-
-    -- Tooltip ---------------------------------------------------------------
 
     local function attachTooltip(target, text)
         if type(text) ~= "string" or text == "" then
@@ -464,8 +474,6 @@ function XELIB:MakeWindow(config)
         table.insert(Window._connections, target.MouseLeave:Connect(hide))
     end
 
-    -- Interface -------------------------------------------------------------
-
     screenGui = create("ScreenGui", {
         Name = randomString(14),
         ResetOnSpawn = false,
@@ -489,7 +497,6 @@ function XELIB:MakeWindow(config)
         end)
     end
 
-    -- If something unparents (or reparents) the GUI, put it back where it belongs.
     local function restoreGui()
         if Window._destroyed or screenGui.Parent then
             return
@@ -655,8 +662,6 @@ function XELIB:MakeWindow(config)
         mainStroke.Color = active.Stroke
     end)
 
-    -- Header -----------------------------------------------------------------
-
     local header = create("Frame", {
         Name = "Header",
         Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
@@ -747,6 +752,19 @@ function XELIB:MakeWindow(config)
                 Rotation = -45,
                 ZIndex = 7,
             }, button)
+        elseif iconKind == "hide" then
+            bar.Position = UDim2.new(0.5, -3, 0.5, -1)
+            bar.Size = UDim2.fromOffset(7, 1)
+            bar.Rotation = 45
+            second = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 3, 0.5, -1),
+                Size = UDim2.fromOffset(7, 1),
+                BackgroundColor3 = theme.Muted,
+                BorderSizePixel = 0,
+                Rotation = -45,
+                ZIndex = 7,
+            }, button)
         else
             second = create("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
@@ -784,6 +802,11 @@ function XELIB:MakeWindow(config)
 
     local closeButton = makeWindowButton(-36, "close")
     local minimizeButton, minimizeSecond = makeWindowButton(-68, "minimize")
+    local hideButton = nil
+    if isMobile then
+        hideButton = makeWindowButton(-100, "hide")
+        hideButton.Name = "HideMenu"
+    end
 
     local headerDivider = create("Frame", {
         Position = UDim2.fromOffset(0, HEADER_HEIGHT - 1),
@@ -797,8 +820,6 @@ function XELIB:MakeWindow(config)
         headerDivider.BackgroundColor3 = active.Stroke
     end)
 
-    -- Sidebar ----------------------------------------------------------------
-
     local sidebar = create("Frame", {
         Name = "Sidebar",
         Position = UDim2.fromOffset(0, HEADER_HEIGHT),
@@ -807,6 +828,7 @@ function XELIB:MakeWindow(config)
         BorderSizePixel = 0,
         ZIndex = 2,
     }, main)
+    addCorner(sidebar, 10)
     bindTheme(function(active)
         sidebar.BackgroundColor3 = active.Sidebar
     end)
@@ -853,7 +875,7 @@ function XELIB:MakeWindow(config)
         Position = UDim2.fromOffset(12, 12),
         Size = UDim2.new(1, -24, 0, 14),
         Font = FONT_REGULAR,
-        Text = "Toggle  " .. tostring(toggleKey.Name),
+        Text = isMobile and "Mobile: tap circle to open" or ("Toggle  " .. tostring(toggleKey.Name)),
         TextSize = 10,
         TextColor3 = theme.Muted,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -864,8 +886,6 @@ function XELIB:MakeWindow(config)
         footerLine.BackgroundColor3 = active.Stroke
         footerLabel.TextColor3 = active.Muted
     end)
-
-    -- Content ----------------------------------------------------------------
 
     local content = create("Frame", {
         Name = "Content",
@@ -953,8 +973,6 @@ function XELIB:MakeWindow(config)
         Size = UDim2.new(1, 0, 1, -PAGE_HEADER_HEIGHT),
         BackgroundTransparency = 1,
     }, content)
-
-    -- Tabs -------------------------------------------------------------------
 
     local function applyFilter(tab, query)
         if not tab then
@@ -1192,8 +1210,6 @@ function XELIB:MakeWindow(config)
                 safeTween(rowStroke, ANIM.Fast, { Transparency = 0.25 })
             end)
         end
-
-        -- Elements -----------------------------------------------------------
 
         function tab:AddSection(text)
             local frame = create("Frame", {
@@ -2500,8 +2516,6 @@ function XELIB:MakeWindow(config)
         return createTab(cfg.Name or "Tab", cfg.Icon, cfg.Description)
     end
 
-    -- Notifications ----------------------------------------------------------
-
     local notificationContainer = create("Frame", {
         Name = "Notifications",
         Position = UDim2.new(1, -296, 0, 12),
@@ -2656,8 +2670,6 @@ function XELIB:MakeWindow(config)
         return entry
     end
 
-    -- Window behaviour -------------------------------------------------------
-
     function Window:Toggle(force)
         if Window._destroyed then
             return
@@ -2670,10 +2682,16 @@ function XELIB:MakeWindow(config)
 
         if isOpen then
             main.Visible = true
+            if toggleButton and isMobile then
+                toggleButton.Visible = false
+            end
             uiScale.Scale = 0.97
             safeTween(uiScale, ANIM.Normal, { Scale = 1 })
         else
             closePopovers()
+            if toggleButton then
+                toggleButton.Visible = true
+            end
             uiScale.Scale = 1
             safeTween(uiScale, ANIM.Fast, { Scale = 0.97 })
             task.delay(0.12, function()
@@ -2750,7 +2768,9 @@ function XELIB:MakeWindow(config)
     function Window:SetToggleKey(key)
         if typeof(key) == "EnumItem" then
             toggleKey = key
-            footerLabel.Text = "Toggle  " .. tostring(key.Name)
+            if not isMobile then
+                footerLabel.Text = "Toggle  " .. tostring(key.Name)
+            end
         end
     end
 
@@ -2806,8 +2826,6 @@ function XELIB:MakeWindow(config)
 
     Window.Close = Window.Destroy
 
-    -- Controls ---------------------------------------------------------------
-
     closeButton.MouseButton1Click:Connect(function()
         Window:Destroy()
     end)
@@ -2819,6 +2837,7 @@ function XELIB:MakeWindow(config)
             minimizedSize = main.Size
             sidebar.Visible = false
             content.Visible = false
+            headerDivider.Visible = false
             minimizeSecond.Visible = true
             safeTween(main, ANIM.Normal, {
                 Size = UDim2.new(minimizedSize.X.Scale, minimizedSize.X.Offset, 0, HEADER_HEIGHT),
@@ -2826,6 +2845,7 @@ function XELIB:MakeWindow(config)
         else
             sidebar.Visible = true
             content.Visible = true
+            headerDivider.Visible = true
             minimizeSecond.Visible = false
             safeTween(main, ANIM.Normal, {
                 Size = minimizedSize or windowSize,
@@ -2837,31 +2857,52 @@ function XELIB:MakeWindow(config)
         setMinimized(not isMinimized)
     end)
 
+    if hideButton then
+        hideButton.MouseButton1Click:Connect(function()
+            Window:Toggle(false)
+        end)
+    end
+
     makeDraggable(main, header, screenGui, Window._connections)
 
-    if UserInputService.TouchEnabled or UserInputService.GamepadEnabled or config.Toggle == true then
+    if isMobile or UserInputService.TouchEnabled or UserInputService.GamepadEnabled or config.Toggle == true then
+        local toggleSize = isMobile and 38 or 40
         toggleButton = create("TextButton", {
             Name = "Toggle",
-            Size = UDim2.fromOffset(40, 40),
-            Position = UDim2.fromOffset(24, 24),
+            Size = UDim2.fromOffset(toggleSize, toggleSize),
+            AnchorPoint = isMobile and Vector2.new(1, 0.5) or Vector2.new(0, 0),
+            Position = isMobile and UDim2.new(1, -14, 0.5, 0) or UDim2.fromOffset(24, 24),
             BackgroundColor3 = theme.Surface,
             BorderSizePixel = 0,
             Text = "",
             AutoButtonColor = false,
             ZIndex = 700,
         }, screenGui)
-        addCorner(toggleButton, 10)
+        addCorner(toggleButton, isMobile and 999 or 10)
         local toggleStroke = addStroke(toggleButton, theme.Stroke, 1, 0.1)
 
         local iconImage = config.ToggleIcon
         if type(iconImage) == "string" and iconImage ~= "" then
+            local iconSize = isMobile and 16 or 18
+            local iconOffset = (toggleSize - iconSize) * 0.5
             create("ImageLabel", {
                 BackgroundTransparency = 1,
-                Position = UDim2.fromOffset(11, 11),
-                Size = UDim2.fromOffset(18, 18),
+                Position = UDim2.fromOffset(iconOffset, iconOffset),
+                Size = UDim2.fromOffset(iconSize, iconSize),
                 Image = iconImage,
                 ZIndex = 702,
             }, toggleButton)
+        elseif isMobile then
+            for index = 1, 3 do
+                create("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.new(0.5, 0, 0.5, (index - 2) * 7),
+                    Size = UDim2.fromOffset(16, 2),
+                    BackgroundColor3 = theme.Text,
+                    BorderSizePixel = 0,
+                    ZIndex = 702,
+                }, toggleButton)
+            end
         else
             for index = 1, 3 do
                 create("Frame", {
@@ -2872,6 +2913,10 @@ function XELIB:MakeWindow(config)
                     ZIndex = 702,
                 }, toggleButton)
             end
+        end
+
+        if isMobile then
+            toggleButton.Visible = not isOpen
         end
 
         bindTheme(function(active)
