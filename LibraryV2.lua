@@ -1,3 +1,78 @@
+--!nonstrict
+-- Gradual type aliases for editor checking. They do not change runtime behavior.
+-- Use --!strict in your own scripts when calling this library.
+
+export type Theme = {
+    Window: Color3,
+    Sidebar: Color3,
+    Surface: Color3,
+    SurfaceAlt: Color3,
+    Stroke: Color3,
+    Accent: Color3,
+    Text: Color3,
+    Muted: Color3,
+    Danger: Color3,
+    Success: Color3,
+}
+
+export type ControlHandle = {
+    Set: (self: any, value: any, silent: boolean?) -> any,
+    Get: (self: any) -> any,
+    IsSelected: ((self: any, value: any) -> boolean)?,
+    GetSelected: ((self: any) -> { string })?,
+    SetOptions: ((self: any, list: { string }, silent: boolean?) -> ())?,
+    Open: (self: any) -> (),
+    Close: (self: any) -> (),
+    Multi: boolean?,
+    Row: Instance,
+    SetVisible: (self: any, visible: boolean) -> any,
+    Show: (self: any) -> any,
+    Hide: (self: any) -> any,
+}
+
+export type Tab = {
+    page: ScrollingFrame,
+    button: TextButton,
+    name: string,
+    description: string,
+    entries: { any },
+    emptyLabel: TextLabel?,
+    setActive: (boolean) -> (),
+    AddSection: (self: any, text: string) -> Instance,
+    AddDivider: (self: any) -> Instance,
+    AddLabel: (self: any, text: string) -> Instance,
+    AddParagraph: (self: any, text: string, content: string?) -> Instance,
+    AddButton: (self: any, text: string, callback: (() -> ())?, description: string?, style: string?) -> Instance,
+    AddToggle: (self: any, text: string, default: boolean?, callback: ((boolean) -> ())?, description: string?, stateLabels: any?) -> ControlHandle,
+    AddSlider: (self: any, text: string, min: number?, max: number?, default: number?, callback: ((number) -> ())?, description: string?, step: number?, format: any?) -> ControlHandle,
+    AddDropdown: (self: any, text: string, options: { string }, callback: ((any) -> ())?, description: string?, multiSelect: (boolean | { Multi: boolean })?) -> ControlHandle,
+    AddInput: (self: any, text: string, default: string?, callback: ((string, boolean?) -> ())?, description: string?) -> ControlHandle,
+    AddKeybind: (self: any, text: string, defaultKey: (EnumItem | string)?, callback: ((EnumItem) -> ())?, description: string?) -> ControlHandle,
+    AddColorPicker: (self: any, text: string, defaultColor: Color3?, callback: ((Color3) -> ())?, description: string?) -> ControlHandle,
+}
+
+export type WindowConfig = {
+    Name: string?,
+    SubTitle: string?,
+    Icon: string?,
+    Size: UDim2?,
+    Theme: { [string]: Color3 }?,
+    ToggleKey: EnumItem?,
+    Keybind: EnumItem?,
+    Toggle: boolean?,
+    ToggleIcon: string?,
+    Mobile: boolean?,
+    Resizable: boolean?,
+    FireOnInit: boolean?,
+    Intro: boolean?,
+    LoadIntro: boolean?,
+    IntroText: string?,
+    IntroIcon: string?,
+    IntroSpeed: number?,
+    CloseCallback: (() -> ())?,
+    Environment: { [string]: any }?,
+}
+
 local XELIB = {}
 XELIB.__index = XELIB
 
@@ -41,7 +116,7 @@ local ANIM = {
     Linear = TweenInfo.new(0.25, Enum.EasingStyle.Linear),
 }
 
-local DEFAULT_THEME = {
+local DEFAULT_THEME: Theme = {
     Window = Color3.fromRGB(17, 18, 22),
     Sidebar = Color3.fromRGB(13, 14, 17),
     Surface = Color3.fromRGB(23, 25, 30),
@@ -89,7 +164,7 @@ local function formatNumber(value, format)
         return string.format("%d", value)
     end
     local text = string.format("%.2f", value)
-    text = text:gsub("0+$", ""):gsub("%\.$", "")
+    text = text:gsub("0+$", ""):gsub("%.$", "")
     return text
 end
 
@@ -101,11 +176,79 @@ local function shiftColor(color, amount)
     )
 end
 
-local function getSafeParent()
-    local ok, hui = pcall(function()
-        return gethui and gethui()
+local function readExecutorGlobal(name)
+    local ok, value = pcall(function()
+        return _G[name]
     end)
-    if ok and typeof(hui) == "Instance" then
+    if ok and value ~= nil then
+        return value
+    end
+    local okEnv, env = pcall(function()
+        if type(getfenv) == "function" then
+            return getfenv(0)
+        end
+        return nil
+    end)
+    if okEnv and type(env) == "table" then
+        return env[name]
+    end
+    return nil
+end
+
+-- Executor-specific globals live here. Override any function through
+-- config.Environment to run in Studio without executor APIs.
+local Environment = {}
+
+function Environment.GetGenv()
+    local fn = readExecutorGlobal("getgenv")
+    if type(fn) == "function" then
+        local ok, env = pcall(fn)
+        if ok and type(env) == "table" then
+            return env
+        end
+    end
+    return nil
+end
+
+function Environment.GetHui()
+    local fn = readExecutorGlobal("gethui")
+    if type(fn) == "function" then
+        local ok, hui = pcall(fn)
+        if ok and typeof(hui) == "Instance" then
+            return hui
+        end
+    end
+    return nil
+end
+
+function Environment.ProtectGui(gui)
+    if not gui then
+        return false
+    end
+    local synLib = readExecutorGlobal("syn")
+    if type(synLib) == "table" and type(synLib.protect_gui) == "function" then
+        local ok = pcall(synLib.protect_gui, gui)
+        return ok
+    end
+    local protectFn = readExecutorGlobal("protectgui")
+    if type(protectFn) == "function" then
+        local ok = pcall(protectFn, gui)
+        return ok
+    end
+    protectFn = readExecutorGlobal("protect_gui")
+    if type(protectFn) == "function" then
+        local ok = pcall(protectFn, gui)
+        return ok
+    end
+    return false
+end
+
+XELIB.Environment = Environment
+
+local function getSafeParent(env)
+    env = env or Environment
+    local hui = type(env.GetHui) == "function" and env.GetHui() or nil
+    if hui then
         return hui
     end
     local playerGui = getPlayerGui()
@@ -121,25 +264,12 @@ local function getSafeParent()
     return playerGui or CoreGui
 end
 
-local function protectGui(gui)
-    if not gui then
+local function protectGui(gui, env)
+    env = env or Environment
+    if type(env.ProtectGui) ~= "function" then
         return false
     end
-
-    return (pcall(function()
-        local synLib = syn
-        if type(synLib) == "table" and type(synLib.protect_gui) == "function" then
-            synLib.protect_gui(gui)
-            return
-        end
-        if type(protectgui) == "function" then
-            protectgui(gui)
-            return
-        end
-        if type(protect_gui) == "function" then
-            protect_gui(gui)
-        end
-    end))
+    return env.ProtectGui(gui) == true
 end
 
 local function create(className, properties, parent)
@@ -201,6 +331,26 @@ local function isInside(object, point)
     local size = object.AbsoluteSize
     return point.X >= position.X and point.X <= position.X + size.X
         and point.Y >= position.Y and point.Y <= position.Y + size.Y
+end
+
+local function measureText(text, font, textSize, width)
+    local ok, bounds = pcall(function()
+        local params = Instance.new("GetTextBoundsParams")
+        params.Text = tostring(text)
+        params.Font = font
+        params.Size = textSize
+        params.Width = width
+        return TextService:GetTextBoundsAsync(params)
+    end)
+    if ok and typeof(bounds) == "Vector2" then
+        return bounds
+    end
+    return TextService:GetTextSize(
+        tostring(text),
+        textSize,
+        font,
+        Vector2.new(width, 1000)
+    )
 end
 
 local function mergeTheme(base, override)
@@ -291,12 +441,14 @@ local function makeDraggable(frame, handle, gui, connections)
     end))
 end
 
-function XELIB:MakeWindow(config)
+function XELIB:MakeWindow(config: WindowConfig?)
     config = config or {}
+    local env = config.Environment or Environment
+    local genv = type(env.GetGenv) == "function" and env.GetGenv() or nil
 
-    if getgenv then
+    if genv then
         pcall(function()
-            local previous = getgenv().XELIB_SINGLETON
+            local previous = genv.XELIB_SINGLETON
             if type(previous) == "table" then
                 if type(previous.Destroy) == "function" then
                     previous.Destroy()
@@ -308,7 +460,7 @@ function XELIB:MakeWindow(config)
                     previous.Toggle:Destroy()
                 end
             end
-            getgenv().XELIB_SINGLETON = nil
+            genv.XELIB_SINGLETON = nil
         end)
     end
 
@@ -316,6 +468,15 @@ function XELIB:MakeWindow(config)
     setmetatable(Window, { __index = XELIB })
     Window._connections = {}
     Window._destroyed = false
+
+    -- Maid-style connection tracking. Every connection added here is
+    -- disconnected by Window:Destroy().
+    local function addConn(connection, bucket)
+        if connection ~= nil then
+            table.insert(bucket or Window._connections, connection)
+        end
+        return connection
+    end
 
     local theme = mergeTheme(DEFAULT_THEME, config.Theme)
 
@@ -330,6 +491,9 @@ function XELIB:MakeWindow(config)
         toggleKey = Enum.KeyCode.RightControl
     end
     local closeCallback = config.CloseCallback
+    -- Callbacks fire only on user or programmatic changes by default.
+    -- Set FireOnInit = true to also fire them once during creation.
+    local fireOnInit = config.FireOnInit == true
     local windowSize = config.Size
     if typeof(windowSize) ~= "UDim2" then
         windowSize = UDim2.fromOffset(720, 470)
@@ -348,6 +512,10 @@ function XELIB:MakeWindow(config)
         return ok and mobile == true
     end
     local isMobile = config.Mobile ~= false and detectMobileDevice()
+    -- Resizing is enabled by default on desktop. Set Resizable = false to
+    -- disable it, or Resizable = true to force it on mobile.
+    local resizable = config.Resizable == true
+        or (config.Resizable ~= false and not isMobile)
 
     local isOpen = true
     local isMinimized = false
@@ -359,6 +527,8 @@ function XELIB:MakeWindow(config)
     local notificationOrder = 0
     local themeBindings = {}
     local popovers = {}
+    local ownedInstances = {}
+    local resizeListeners = {}
     local keyCaptureCount = 0
 
     local screenGui = nil
@@ -377,13 +547,74 @@ function XELIB:MakeWindow(config)
         end
     end
 
+    local function notifyResize()
+        for _, callback in ipairs(resizeListeners) do
+            pcall(callback)
+        end
+    end
+
     local function closePopovers(except)
-        for _, close in ipairs(popovers) do
-            if close ~= except then
-                pcall(close)
+        for _, popover in ipairs(popovers) do
+            if popover ~= except then
+                local close = type(popover) == "table" and popover.close or popover
+                if type(close) == "function" then
+                    pcall(close)
+                end
             end
         end
     end
+
+    local function registerPopover(close, isOpen, contains)
+        local entry = {
+            close = close,
+            isOpen = isOpen,
+            contains = contains,
+        }
+        table.insert(popovers, entry)
+        return entry
+    end
+
+    -- One outside-click listener for the whole window. It closes every open
+    -- dropdown or color picker whose bounds do not contain the click.
+    local outsideClickQueued = false
+    table.insert(Window._connections, UserInputService.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        local anyOpen = false
+        for _, popover in ipairs(popovers) do
+            if type(popover) == "table" and type(popover.isOpen) == "function" and popover.isOpen() then
+                anyOpen = true
+                break
+            end
+        end
+        if not anyOpen or outsideClickQueued then
+            return
+        end
+
+        outsideClickQueued = true
+        task.defer(function()
+            outsideClickQueued = false
+            local rawMouse = UserInputService:GetMouseLocation()
+            local inset = GuiService:GetGuiInset()
+            local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
+
+            for _, popover in ipairs(popovers) do
+                if type(popover) == "table" and type(popover.isOpen) == "function" and popover.isOpen() then
+                    local inside = false
+                    if type(popover.contains) == "function" then
+                        local ok, result = pcall(popover.contains, mouse)
+                        inside = ok and result == true
+                    end
+                    if not inside then
+                        pcall(popover.close)
+                    end
+                end
+            end
+        end)
+    end))
 
     local function attachTooltip(target, text)
         if type(text) ~= "string" or text == "" then
@@ -398,6 +629,7 @@ function XELIB:MakeWindow(config)
             ZIndex = 9000,
             BackgroundTransparency = 1,
         }, screenGui)
+        table.insert(ownedInstances, tip)
         addCorner(tip, 6)
         local tipStroke = addStroke(tip, theme.Stroke, 1, 1)
         local tipLabel = create("TextLabel", {
@@ -421,17 +653,15 @@ function XELIB:MakeWindow(config)
             tipLabel.TextColor3 = active.Text
         end)
 
+        local tipToken = 0
+
         local function show()
             if not target.Parent or screenGui.AbsoluteSize.X < 20 then
                 return
             end
+            tipToken = tipToken + 1
 
-            local bounds = TextService:GetTextSize(
-                text,
-                11,
-                FONT_REGULAR,
-                Vector2.new(202, 1000)
-            )
+            local bounds = measureText(text, FONT_REGULAR, 11, 202)
             local height = math.clamp(bounds.Y + 18, 28, 130)
             local width = 220
             local absolute = target.AbsolutePosition
@@ -460,11 +690,13 @@ function XELIB:MakeWindow(config)
             if not tip.Parent then
                 return
             end
+            tipToken = tipToken + 1
+            local token = tipToken
             safeTween(tip, ANIM.Fast, { BackgroundTransparency = 1 })
             safeTween(tipStroke, ANIM.Fast, { Transparency = 1 })
             safeTween(tipLabel, ANIM.Fast, { TextTransparency = 1 })
             task.delay(0.16, function()
-                if tip.Parent then
+                if token == tipToken and tip.Parent then
                     tip.Visible = false
                 end
             end)
@@ -481,8 +713,8 @@ function XELIB:MakeWindow(config)
         ZIndexBehavior = Enum.ZIndexBehavior.Global,
         DisplayOrder = 50,
     })
-    protectGui(screenGui)
-    screenGui.Parent = getSafeParent()
+    protectGui(screenGui, env)
+    screenGui.Parent = getSafeParent(env)
     if not screenGui.Parent then
         screenGui.Parent = getPlayerGui() or CoreGui
     end
@@ -491,9 +723,9 @@ function XELIB:MakeWindow(config)
     local singleton = { Gui = screenGui }
     XELIB.ActiveWindow = Window
     XELIB.ActiveGui = screenGui
-    if getgenv then
+    if genv then
         pcall(function()
-            getgenv().XELIB_SINGLETON = singleton
+            genv.XELIB_SINGLETON = singleton
         end)
     end
 
@@ -501,8 +733,8 @@ function XELIB:MakeWindow(config)
         if Window._destroyed or screenGui.Parent then
             return
         end
-        protectGui(screenGui)
-        local parent = getSafeParent()
+        protectGui(screenGui, env)
+        local parent = getSafeParent(env)
         if not parent then
             return
         end
@@ -528,8 +760,8 @@ function XELIB:MakeWindow(config)
             IgnoreGuiInset = true,
             DisplayOrder = 90,
         })
-        protectGui(introGui)
-        introGui.Parent = getSafeParent()
+        protectGui(introGui, env)
+        introGui.Parent = getSafeParent(env)
         introGuiRef = introGui
 
         local backdrop = create("Frame", {
@@ -662,6 +894,118 @@ function XELIB:MakeWindow(config)
         mainStroke.Color = active.Stroke
     end)
 
+    if resizable then
+        local resizeHandle = create("TextButton", {
+            Name = "ResizeHandle",
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, 0, 1, 0),
+            Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 8,
+        }, main)
+        local gripLong = create("Frame", {
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, -4, 1, -4),
+            Size = UDim2.fromOffset(10, 1),
+            Rotation = -45,
+            BackgroundColor3 = theme.Muted,
+            BorderSizePixel = 0,
+            ZIndex = 8,
+        }, resizeHandle)
+        local gripShort = create("Frame", {
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, -4, 1, -9),
+            Size = UDim2.fromOffset(5, 1),
+            Rotation = -45,
+            BackgroundColor3 = theme.Muted,
+            BorderSizePixel = 0,
+            ZIndex = 8,
+        }, resizeHandle)
+
+        bindTheme(function(active)
+            gripLong.BackgroundColor3 = active.Muted
+            gripShort.BackgroundColor3 = active.Muted
+        end)
+        addConn(resizeHandle.MouseEnter:Connect(function()
+            safeTween(gripLong, ANIM.Fast, { BackgroundColor3 = theme.Text })
+            safeTween(gripShort, ANIM.Fast, { BackgroundColor3 = theme.Text })
+        end))
+        addConn(resizeHandle.MouseLeave:Connect(function()
+            safeTween(gripLong, ANIM.Fast, { BackgroundColor3 = theme.Muted })
+            safeTween(gripShort, ANIM.Fast, { BackgroundColor3 = theme.Muted })
+        end))
+
+        local MIN_WIDTH = 420
+        local MIN_HEIGHT = 320
+        local resizing = false
+        local startMouse = nil
+        local startSize = nil
+        local startPosition = nil
+
+        local function clampWindowSize(width, height)
+            local screen = screenGui.AbsoluteSize
+            local maxWidth = math.max(MIN_WIDTH, (screen.X > 0 and screen.X - 16) or 1600)
+            local maxHeight = math.max(MIN_HEIGHT, (screen.Y > 0 and screen.Y - 16) or 900)
+            return math.clamp(width, MIN_WIDTH, maxWidth), math.clamp(height, MIN_HEIGHT, maxHeight)
+        end
+
+        addConn(resizeHandle.InputBegan:Connect(function(input)
+            if isMinimized then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1
+                and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            resizing = true
+            startMouse = input.Position
+            startSize = main.AbsoluteSize
+            startPosition = main.Position
+        end))
+
+        table.insert(Window._connections, UserInputService.InputChanged:Connect(function(input)
+            if not resizing then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+
+            local delta = input.Position - startMouse
+            local newWidth, newHeight = clampWindowSize(
+                startSize.X + delta.X,
+                startSize.Y + delta.Y
+            )
+            local changeX = newWidth - startSize.X
+            local changeY = newHeight - startSize.Y
+
+            main.Size = UDim2.fromOffset(newWidth, newHeight)
+            main.Position = UDim2.new(
+                0.5,
+                startPosition.X.Offset - changeX * 0.5,
+                0.5,
+                startPosition.Y.Offset - changeY * 0.5
+            )
+            windowSize = UDim2.fromOffset(newWidth, newHeight)
+            innerWidth = math.max(160, math.floor(newWidth) - SIDEBAR_WIDTH - 58)
+            task.defer(notifyResize)
+        end))
+
+        table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                if resizing then
+                    resizing = false
+                    notifyResize()
+                end
+            end
+        end))
+    end
+
     local header = create("Frame", {
         Name = "Header",
         Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
@@ -782,7 +1126,7 @@ function XELIB:MakeWindow(config)
             second.BackgroundColor3 = active.Muted
         end)
 
-        button.MouseEnter:Connect(function()
+        addConn(button.MouseEnter:Connect(function()
             safeTween(button, ANIM.Fast, { BackgroundTransparency = 0 })
             safeTween(bar, ANIM.Fast, {
                 BackgroundColor3 = iconKind == "close" and theme.Danger or theme.Text,
@@ -790,12 +1134,12 @@ function XELIB:MakeWindow(config)
             safeTween(second, ANIM.Fast, {
                 BackgroundColor3 = iconKind == "close" and theme.Danger or theme.Text,
             })
-        end)
-        button.MouseLeave:Connect(function()
+        end))
+        addConn(button.MouseLeave:Connect(function()
             safeTween(button, ANIM.Fast, { BackgroundTransparency = 1 })
             safeTween(bar, ANIM.Fast, { BackgroundColor3 = theme.Muted })
             safeTween(second, ANIM.Fast, { BackgroundColor3 = theme.Muted })
-        end)
+        end))
 
         return button, second
     end
@@ -961,12 +1305,12 @@ function XELIB:MakeWindow(config)
         pageDivider.BackgroundColor3 = active.Stroke
     end)
 
-    searchBox.Focused:Connect(function()
+    addConn(searchBox.Focused:Connect(function()
         safeTween(searchStroke, ANIM.Fast, { Color = theme.Accent, Transparency = 0 })
-    end)
-    searchBox.FocusLost:Connect(function()
+    end))
+    addConn(searchBox.FocusLost:Connect(function()
         safeTween(searchStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.25 })
-    end)
+    end))
 
     local pageHolder = create("Frame", {
         Position = UDim2.fromOffset(0, PAGE_HEADER_HEIGHT),
@@ -978,17 +1322,34 @@ function XELIB:MakeWindow(config)
         if not tab then
             return
         end
-        query = tostring(query or ""):lower()
+        local rawQuery = tostring(query or "")
+        query = rawQuery:lower()
+        local visibleCount = 0
 
         for _, entry in ipairs(tab.entries) do
             if entry.frame and entry.frame.Parent then
-                if query == "" then
-                    entry.frame.Visible = true
+                local matches
+                if entry.hidden then
+                    matches = false
+                elseif query == "" then
+                    matches = true
                 elseif entry.section then
-                    entry.frame.Visible = false
+                    matches = false
                 else
-                    entry.frame.Visible = entry.text:lower():find(query, 1, true) ~= nil
+                    matches = entry.searchText:find(query, 1, true) ~= nil
                 end
+                entry.frame.Visible = matches
+                if matches and not entry.section then
+                    visibleCount = visibleCount + 1
+                end
+            end
+        end
+
+        if tab.emptyLabel and tab.emptyLabel.Parent then
+            local showEmpty = query ~= "" and visibleCount == 0
+            tab.emptyLabel.Visible = showEmpty
+            if showEmpty then
+                tab.emptyLabel.Text = "No results for \"" .. rawQuery .. "\""
             end
         end
     end
@@ -1091,18 +1452,18 @@ function XELIB:MakeWindow(config)
             label.TextColor3 = isActive and active.Text or active.Muted
         end)
 
-        button.MouseEnter:Connect(function()
+        addConn(button.MouseEnter:Connect(function()
             if not isActive then
                 safeTween(button, ANIM.Fast, { BackgroundTransparency = 0.7 })
                 safeTween(label, ANIM.Fast, { TextColor3 = theme.Text })
             end
-        end)
-        button.MouseLeave:Connect(function()
+        end))
+        addConn(button.MouseLeave:Connect(function()
             if not isActive then
                 safeTween(button, ANIM.Fast, { BackgroundTransparency = 1 })
                 safeTween(label, ANIM.Fast, { TextColor3 = theme.Muted })
             end
-        end)
+        end))
 
         local page = create("ScrollingFrame", {
             Name = name .. "Page",
@@ -1113,25 +1474,47 @@ function XELIB:MakeWindow(config)
             ScrollBarImageColor3 = theme.Stroke,
             ScrollBarImageTransparency = 0.3,
             CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            AutomaticCanvasSize = Enum.AutomaticSize.None,
             ScrollingDirection = Enum.ScrollingDirection.Y,
             ClipsDescendants = true,
             Visible = false,
         }, pageHolder)
-        create("UIPadding", {
+        local pagePadding = create("UIPadding", {
             PaddingTop = UDim.new(0, 12),
             PaddingBottom = UDim.new(0, 16),
             PaddingLeft = UDim.new(0, 18),
             PaddingRight = UDim.new(0, 16),
         }, page)
-        create("UIListLayout", {
+        local pageLayout = create("UIListLayout", {
             Padding = UDim.new(0, 8),
             SortOrder = Enum.SortOrder.LayoutOrder,
             HorizontalAlignment = Enum.HorizontalAlignment.Left,
         }, page)
 
+        local function updateCanvasSize()
+            local paddingY = pagePadding.PaddingTop.Offset + pagePadding.PaddingBottom.Offset
+            local contentHeight = math.ceil(pageLayout.AbsoluteContentSize.Y) + paddingY + 1
+            page.CanvasSize = UDim2.new(0, 0, 0, math.max(contentHeight, 0))
+        end
+        table.insert(Window._connections, pageLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateCanvasSize))
+        task.defer(updateCanvasSize)
+
+        local emptyLabel = create("TextLabel", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 44),
+            Font = FONT_MEDIUM,
+            Text = "No results",
+            TextSize = 12,
+            TextColor3 = theme.Muted,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            Visible = false,
+            LayoutOrder = 1000000,
+        }, page)
+
         bindTheme(function(active)
             page.ScrollBarImageColor3 = active.Stroke
+            emptyLabel.TextColor3 = active.Muted
         end)
 
         local tab = {
@@ -1140,27 +1523,74 @@ function XELIB:MakeWindow(config)
             name = name,
             description = description,
             entries = {},
+            emptyLabel = emptyLabel,
             setActive = setActive,
         }
         tabs[id] = tab
 
-        button.MouseButton1Click:Connect(function()
+        addConn(button.MouseButton1Click:Connect(function()
             activateTab(id)
-        end)
+        end))
 
         if tabCount == 1 then
             activateTab(id)
         end
 
-        local function addEntry(frame, searchText, section)
-            table.insert(tab.entries, {
+        local function addEntry(frame, searchText, section, extraText)
+            local text = tostring(searchText or "")
+            local entry = {
                 frame = frame,
-                text = tostring(searchText or ""),
+                text = text,
+                searchText = (text .. " " .. tostring(extraText or "")):lower(),
                 section = section == true,
-            })
+                hidden = false,
+            }
+            table.insert(tab.entries, entry)
             if searchBox.Text ~= "" then
                 applyFilter(tab, searchBox.Text)
             end
+            return entry
+        end
+
+        local function refreshEntryVisibility(entry)
+            if not entry.frame or not entry.frame.Parent then
+                return
+            end
+            applyFilter(tab, searchBox.Text)
+        end
+
+        -- Adds SetVisible / Show / Hide to a handle table. Works with both
+        -- handle:SetVisible(false) and handle.SetVisible(false).
+        local function attachVisibility(handle, entry)
+            local function setVisible(a, b)
+                local visible = (a == handle) and b or a
+                entry.hidden = visible == false
+                refreshEntryVisibility(entry)
+                return handle
+            end
+            handle.SetVisible = setVisible
+            handle.Show = function()
+                return setVisible(handle, true)
+            end
+            handle.Hide = function()
+                return setVisible(handle, false)
+            end
+            return handle
+        end
+
+        -- Wraps an Instance (button, section frame, label...) in a handle that
+        -- exposes SetVisible while still forwarding every property and method
+        -- to the original instance.
+        local function wrapInstance(instance, entry)
+            local handle = attachVisibility({ Instance = instance }, entry)
+            return setmetatable(handle, {
+                __index = function(_, key)
+                    return instance[key]
+                end,
+                __newindex = function(_, key, value)
+                    instance[key] = value
+                end,
+            })
         end
 
         local function makeRow(height, className)
@@ -1199,16 +1629,16 @@ function XELIB:MakeWindow(config)
         end
 
         local function bindHover(row, rowStroke)
-            row.MouseEnter:Connect(function()
+            addConn(row.MouseEnter:Connect(function()
                 safeTween(row, ANIM.Fast, {
                     BackgroundColor3 = shiftColor(theme.Surface, 7),
                 })
                 safeTween(rowStroke, ANIM.Fast, { Transparency = 0.05 })
-            end)
-            row.MouseLeave:Connect(function()
+            end))
+            addConn(row.MouseLeave:Connect(function()
                 safeTween(row, ANIM.Fast, { BackgroundColor3 = theme.Surface })
                 safeTween(rowStroke, ANIM.Fast, { Transparency = 0.25 })
-            end)
+            end))
         end
 
         function tab:AddSection(text)
@@ -1242,8 +1672,8 @@ function XELIB:MakeWindow(config)
                 label.TextColor3 = active.Muted
             end)
 
-            addEntry(frame, text, true)
-            return frame
+            local entry = addEntry(frame, text, true)
+            return wrapInstance(frame, entry)
         end
 
         function tab:AddDivider()
@@ -1257,8 +1687,8 @@ function XELIB:MakeWindow(config)
             bindTheme(function(active)
                 frame.BackgroundColor3 = active.Stroke
             end)
-            addEntry(frame, "", true)
-            return frame
+            local entry = addEntry(frame, "", true)
+            return wrapInstance(frame, entry)
         end
 
         function tab:AddLabel(text)
@@ -1275,18 +1705,19 @@ function XELIB:MakeWindow(config)
             bindTheme(function(active)
                 label.TextColor3 = active.Text
             end)
-            addEntry(label, text)
-            return label
+            local entry = addEntry(label, text)
+            return wrapInstance(label, entry)
         end
 
         function tab:AddParagraph(text, content)
             local body = tostring(content or "")
-            local bounds = TextService:GetTextSize(
-                body,
-                11,
-                FONT_REGULAR,
-                Vector2.new(math.max(120, innerWidth - 24), 1000)
-            )
+            local availableWidth = page.AbsoluteSize.X
+            if availableWidth and availableWidth > 0 then
+                availableWidth = math.max(120, availableWidth - 82)
+            else
+                availableWidth = math.max(120, innerWidth - 24)
+            end
+            local bounds = measureText(body, FONT_REGULAR, 11, availableWidth)
             local height = 34 + bounds.Y + 14
 
             local row = makeRow(height)
@@ -1320,8 +1751,21 @@ function XELIB:MakeWindow(config)
                 bodyLabel.TextColor3 = active.Muted
             end)
 
-            addEntry(row, tostring(text) .. " " .. body)
-            return row
+            local function updateParagraphWidth()
+                local width = page.AbsoluteSize.X
+                if width and width > 0 then
+                    width = math.max(120, width - 82)
+                else
+                    width = math.max(120, innerWidth - 24)
+                end
+                local newBounds = measureText(body, FONT_REGULAR, 11, width)
+                row.Size = UDim2.new(1, 0, 0, 34 + newBounds.Y + 14)
+                bodyLabel.Size = UDim2.new(1, -24, 0, newBounds.Y + 2)
+            end
+            table.insert(resizeListeners, updateParagraphWidth)
+
+            local entry = addEntry(row, tostring(text) .. " " .. body)
+            return wrapInstance(row, entry)
         end
 
         function tab:AddButton(text, callback, description, style)
@@ -1360,29 +1804,29 @@ function XELIB:MakeWindow(config)
                 label.TextColor3 = primary and Color3.new(1, 1, 1) or active.Text
             end)
 
-            button.MouseEnter:Connect(function()
+            addConn(button.MouseEnter:Connect(function()
                 safeTween(button, ANIM.Fast, {
                     BackgroundColor3 = primary
                         and shiftColor(theme.Accent, 12)
                         or shiftColor(theme.SurfaceAlt, 8),
                 })
                 safeTween(buttonStroke, ANIM.Fast, { Transparency = primary and 0 or 0.05 })
-            end)
-            button.MouseLeave:Connect(function()
+            end))
+            addConn(button.MouseLeave:Connect(function()
                 safeTween(button, ANIM.Fast, {
                     BackgroundColor3 = primary and theme.Accent or theme.SurfaceAlt,
                 })
                 safeTween(buttonStroke, ANIM.Fast, { Transparency = primary and 0 or 0.25 })
-            end)
-            button.MouseButton1Click:Connect(function()
+            end))
+            addConn(button.MouseButton1Click:Connect(function()
                 if type(callback) == "function" then
                     pcall(callback)
                 end
-            end)
+            end))
 
             attachTooltip(button, description)
-            addEntry(button, text)
-            return button
+            local entry = addEntry(button, text, false, description)
+            return wrapInstance(button, entry)
         end
 
         function tab:AddToggle(text, default, callback, description, stateLabels)
@@ -1440,21 +1884,21 @@ function XELIB:MakeWindow(config)
             end)
 
             bindHover(row, rowStroke)
-            row.MouseButton1Click:Connect(function()
+            addConn(row.MouseButton1Click:Connect(function()
                 setState(not enabled, true)
-            end)
+            end))
 
             attachTooltip(row, description)
             syncLabels()
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
 
-            if enabled and type(callback) == "function" then
+            if fireOnInit and enabled and type(callback) == "function" then
                 task.defer(function()
                     pcall(callback, true)
                 end)
             end
 
-            return {
+            local handle = {
                 Set = function(state, silent)
                     setState(state == true, not silent)
                 end,
@@ -1463,6 +1907,8 @@ function XELIB:MakeWindow(config)
                 end,
                 Row = row,
             }
+            attachVisibility(handle, entry)
+            return handle
         end
 
         function tab:AddSlider(text, min, max, default, callback, description, step, format)
@@ -1601,15 +2047,15 @@ function XELIB:MakeWindow(config)
 
             setValue(value, false)
             attachTooltip(row, description)
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
 
-            if type(callback) == "function" then
+            if fireOnInit and type(callback) == "function" then
                 task.defer(function()
                     pcall(callback, value)
                 end)
             end
 
-            return {
+            local handle = {
                 Set = function(newValue, silent)
                     setValue(newValue, not silent)
                 end,
@@ -1618,9 +2064,14 @@ function XELIB:MakeWindow(config)
                 end,
                 Row = row,
             }
+            attachVisibility(handle, entry)
+            return handle
         end
 
-        function tab:AddDropdown(text, options, callback, description)
+        -- Pass true (or { Multi = true }) as the fifth argument to enable
+        -- multi-select. The callback then receives a map of active values,
+        -- for example { ["Option A"] = true, ["Option B"] = true }.
+        function tab:AddDropdown(text, options, callback, description, multiSelect)
             local key = tostring(text)
             local items = {}
             if type(options) == "table" then
@@ -1632,7 +2083,59 @@ function XELIB:MakeWindow(config)
                 items = { "None" }
             end
 
-            local selected = items[1]
+            local function optionExists(value)
+                for _, item in ipairs(items) do
+                    if item == value then
+                        return true
+                    end
+                end
+                return false
+            end
+
+            local multi = multiSelect == true
+                or (type(multiSelect) == "table" and multiSelect.Multi == true)
+            local selected = multi and nil or items[1]
+            local selectedMap = {}
+
+            local function copySelection()
+                local copy = {}
+                for option, active in pairs(selectedMap) do
+                    if active then
+                        copy[option] = true
+                    end
+                end
+                return copy
+            end
+
+            local function getSelectionList()
+                local list = {}
+                for _, item in ipairs(items) do
+                    if selectedMap[item] then
+                        table.insert(list, item)
+                    end
+                end
+                return list
+            end
+
+            local function normalizeSelection(value)
+                local nextMap = {}
+                if type(value) == "table" then
+                    for first, second in pairs(value) do
+                        if type(first) == "number" and type(second) == "string" then
+                            if optionExists(second) then
+                                nextMap[second] = true
+                            end
+                        elseif type(first) == "string" and second == true then
+                            if optionExists(first) then
+                                nextMap[first] = true
+                            end
+                        end
+                    end
+                elseif type(value) == "string" and optionExists(value) then
+                    nextMap[value] = true
+                end
+                return nextMap
+            end
 
             local row = makeRow(46)
             makeRowTitle(row, key, 158)
@@ -1654,7 +2157,7 @@ function XELIB:MakeWindow(config)
                 Position = UDim2.fromOffset(9, 0),
                 Size = UDim2.new(1, -30, 1, 0),
                 Font = FONT_MEDIUM,
-                Text = selected,
+                Text = multi and "None" or selected,
                 TextSize = 11,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextColor3 = theme.Text,
@@ -1693,14 +2196,14 @@ function XELIB:MakeWindow(config)
                 chevronRight.BackgroundColor3 = active.Muted
             end)
 
-            button.MouseEnter:Connect(function()
+            addConn(button.MouseEnter:Connect(function()
                 safeTween(button, ANIM.Fast, {
                     BackgroundColor3 = shiftColor(theme.SurfaceAlt, 7),
                 })
-            end)
-            button.MouseLeave:Connect(function()
+            end))
+            addConn(button.MouseLeave:Connect(function()
                 safeTween(button, ANIM.Fast, { BackgroundColor3 = theme.SurfaceAlt })
-            end)
+            end))
 
             local popup = create("Frame", {
                 Name = "DropdownPopup",
@@ -1711,6 +2214,7 @@ function XELIB:MakeWindow(config)
                 Visible = false,
                 ZIndex = 1000,
             }, screenGui)
+            table.insert(ownedInstances, popup)
             addCorner(popup, 8)
             local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
 
@@ -1739,9 +2243,32 @@ function XELIB:MakeWindow(config)
 
             local optionButtons = {}
 
+            local function isOptionSelected(value)
+                if multi then
+                    return selectedMap[value] == true
+                end
+                return value == selected
+            end
+
+            local function updateLabel()
+                if multi then
+                    local list = getSelectionList()
+                    if #list == 0 then
+                        buttonLabel.Text = "None"
+                    elseif #list <= 2 then
+                        buttonLabel.Text = table.concat(list, ", ")
+                    else
+                        buttonLabel.Text = table.concat(list, ", ", 1, 2)
+                            .. " +" .. tostring(#list - 2)
+                    end
+                else
+                    buttonLabel.Text = tostring(selected)
+                end
+            end
+
             local function refreshOptions()
                 for _, entry in ipairs(optionButtons) do
-                    local isSelected = entry.value == selected
+                    local isSelected = isOptionSelected(entry.value)
                     entry.label.TextColor3 = isSelected and theme.Accent or theme.Text
                     entry.button.BackgroundColor3 = isSelected
                         and shiftColor(theme.SurfaceAlt, 10)
@@ -1751,26 +2278,34 @@ function XELIB:MakeWindow(config)
             end
 
             local isOpen = false
+            local closeToken = 0
             local function close()
                 if not isOpen then
                     return
                 end
                 isOpen = false
+                closeToken = closeToken + 1
+                local token = closeToken
                 safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(150, 0) })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
                 safeTween(chevron, ANIM.Fast, { Rotation = 0 })
                 safeTween(buttonStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.2 })
                 task.delay(0.16, function()
-                    if not isOpen and popup.Parent then
+                    if token == closeToken and not isOpen and popup.Parent then
                         popup.Visible = false
                     end
                 end)
             end
-            table.insert(popovers, close)
+            registerPopover(close, function()
+                return isOpen
+            end, function(mouse)
+                return isInside(popup, mouse) or isInside(button, mouse)
+            end)
 
             local function open()
                 closePopovers(close)
                 isOpen = true
+                closeToken = closeToken + 1
 
                 local position = button.AbsolutePosition
                 local size = button.AbsoluteSize
@@ -1796,13 +2331,13 @@ function XELIB:MakeWindow(config)
                 safeTween(buttonStroke, ANIM.Fast, { Color = theme.Accent, Transparency = 0 })
             end
 
-            button.MouseButton1Click:Connect(function()
+            addConn(button.MouseButton1Click:Connect(function()
                 if isOpen then
                     close()
                 else
                     open()
                 end
-            end)
+            end))
 
             local function buildOption(option, index)
                 local optionButton = create("TextButton", {
@@ -1832,33 +2367,42 @@ function XELIB:MakeWindow(config)
                     ZIndex = 1003,
                 }, optionButton)
 
-                optionButton.MouseEnter:Connect(function()
-                    if selected ~= option then
+                addConn(optionButton.MouseEnter:Connect(function()
+                    if not isOptionSelected(option) then
                         safeTween(optionButton, ANIM.Fast, {
                             BackgroundColor3 = shiftColor(theme.SurfaceAlt, 7),
                             BackgroundTransparency = 0,
                         })
                         safeTween(optionLabel, ANIM.Fast, { TextColor3 = theme.Text })
                     end
-                end)
-                optionButton.MouseLeave:Connect(function()
-                    if selected ~= option then
+                end))
+                addConn(optionButton.MouseLeave:Connect(function()
+                    if not isOptionSelected(option) then
                         safeTween(optionButton, ANIM.Fast, { BackgroundTransparency = 1 })
                         safeTween(optionLabel, ANIM.Fast, { TextColor3 = theme.Muted })
                     end
-                end)
+                end))
 
-                optionButton.InputBegan:Connect(function(input)
+                addConn(optionButton.InputBegan:Connect(function(input)
                     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                        selected = option
-                        buttonLabel.Text = selected
-                        refreshOptions()
-                        close()
-                        if type(callback) == "function" then
-                            pcall(callback, selected)
+                        if multi then
+                            selectedMap[option] = not selectedMap[option] or nil
+                            updateLabel()
+                            refreshOptions()
+                            if type(callback) == "function" then
+                                pcall(callback, copySelection())
+                            end
+                        else
+                            selected = option
+                            updateLabel()
+                            refreshOptions()
+                            close()
+                            if type(callback) == "function" then
+                                pcall(callback, selected)
+                            end
                         end
                     end
-                end)
+                end))
 
                 table.insert(optionButtons, {
                     button = optionButton,
@@ -1878,6 +2422,7 @@ function XELIB:MakeWindow(config)
                     buildOption(option, index)
                 end
                 refreshOptions()
+                updateLabel()
             end
 
             rebuildOptions()
@@ -1885,41 +2430,32 @@ function XELIB:MakeWindow(config)
                 refreshOptions()
             end)
 
-            table.insert(Window._connections, UserInputService.InputBegan:Connect(function(input)
-                if not isOpen then
-                    return
-                end
-                if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-                    return
-                end
-                
-                task.defer(function()
-                    if not isOpen then return end
-                    local rawMouse = UserInputService:GetMouseLocation()
-                    local inset = GuiService:GetGuiInset()
-                    local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
-
-                    if not isInside(popup, mouse) and not isInside(button, mouse) then
-                        close()
+            local handle
+            handle = {
+                Set = function(a, b, c)
+                    local value, silent
+                    if a == handle then
+                        value, silent = b, c
+                    else
+                        value, silent = a, b
                     end
-                end)
-            end))
 
-            local handle = {
-                Set = function(option, silent)
-                    local wanted = tostring(option)
-                    local exists = false
-                    for _, item in ipairs(items) do
-                        if item == wanted then
-                            exists = true
-                            break
+                    if multi then
+                        selectedMap = normalizeSelection(value)
+                        updateLabel()
+                        refreshOptions()
+                        if not silent and type(callback) == "function" then
+                            pcall(callback, copySelection())
                         end
+                        return true
                     end
-                    if not exists then
+
+                    local wanted = tostring(value)
+                    if not optionExists(wanted) then
                         return false
                     end
                     selected = wanted
-                    buttonLabel.Text = selected
+                    updateLabel()
                     refreshOptions()
                     if not silent and type(callback) == "function" then
                         pcall(callback, selected)
@@ -1927,9 +2463,29 @@ function XELIB:MakeWindow(config)
                     return true
                 end,
                 Get = function()
+                    if multi then
+                        return copySelection()
+                    end
                     return selected
                 end,
-                SetOptions = function(list, silent)
+                IsSelected = function(a, b)
+                    local option = a == handle and b or a
+                    return isOptionSelected(tostring(option))
+                end,
+                GetSelected = function()
+                    if multi then
+                        return getSelectionList()
+                    end
+                    return selected and { selected } or {}
+                end,
+                SetOptions = function(a, b, c)
+                    local list, silent
+                    if a == handle then
+                        list, silent = b, c
+                    else
+                        list, silent = a, b
+                    end
+
                     local nextItems = {}
                     if type(list) == "table" then
                         for _, option in ipairs(list) do
@@ -1941,24 +2497,33 @@ function XELIB:MakeWindow(config)
                     end
                     items = nextItems
 
-                    local stillValid = false
-                    for _, item in ipairs(items) do
-                        if item == selected then
-                            stillValid = true
-                            break
+                    if multi then
+                        local nextMap = {}
+                        for _, item in ipairs(items) do
+                            if selectedMap[item] then
+                                nextMap[item] = true
+                            end
+                        end
+                        selectedMap = nextMap
+                    else
+                        local stillValid = false
+                        for _, item in ipairs(items) do
+                            if item == selected then
+                                stillValid = true
+                                break
+                            end
+                        end
+                        if not stillValid then
+                            selected = items[1]
                         end
                     end
-                    if not stillValid then
-                        selected = items[1]
-                    end
 
-                    buttonLabel.Text = selected
                     rebuildOptions()
                     if isOpen then
                         close()
                     end
                     if not silent and type(callback) == "function" then
-                        pcall(callback, selected)
+                        pcall(callback, multi and copySelection() or selected)
                     end
                 end,
                 Open = function()
@@ -1969,15 +2534,17 @@ function XELIB:MakeWindow(config)
                 Close = function()
                     close()
                 end,
+                Multi = multi,
                 Row = row,
             }
 
             attachTooltip(row, description)
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
+            attachVisibility(handle, entry)
 
-            if type(callback) == "function" then
+            if fireOnInit and type(callback) == "function" then
                 task.defer(function()
-                    pcall(callback, selected)
+                    pcall(callback, multi and copySelection() or selected)
                 end)
             end
 
@@ -2020,16 +2587,16 @@ function XELIB:MakeWindow(config)
                 boxStroke.Color = active.Stroke
             end)
 
-            box.Focused:Connect(function()
+            addConn(box.Focused:Connect(function()
                 safeTween(boxStroke, ANIM.Fast, { Color = theme.Accent, Transparency = 0 })
-            end)
-            box.FocusLost:Connect(function(enterPressed)
+            end))
+            addConn(box.FocusLost:Connect(function(enterPressed)
                 current = box.Text
                 safeTween(boxStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.2 })
                 if type(callback) == "function" then
                     pcall(callback, current, enterPressed)
                 end
-            end)
+            end))
 
             local function setText(newText, silent)
                 current = tostring(newText or "")
@@ -2040,23 +2607,25 @@ function XELIB:MakeWindow(config)
             end
 
             attachTooltip(row, description)
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
 
-            if type(callback) == "function" and current ~= "" then
+            if fireOnInit and type(callback) == "function" and current ~= "" then
                 task.defer(function()
                     pcall(callback, current)
                 end)
             end
 
-            return {
-                Set = function(newText)
-                    setText(newText, true)
+            local handle = {
+                Set = function(newText, silent)
+                    setText(newText, silent == true)
                 end,
                 Get = function()
                     return current
                 end,
                 Row = row,
             }
+            attachVisibility(handle, entry)
+            return handle
         end
 
         function tab:AddKeybind(text, defaultKey, callback, description)
@@ -2106,20 +2675,20 @@ function XELIB:MakeWindow(config)
 
             local listening = false
 
-            button.MouseEnter:Connect(function()
+            addConn(button.MouseEnter:Connect(function()
                 if not listening then
                     safeTween(button, ANIM.Fast, {
                         BackgroundColor3 = shiftColor(theme.SurfaceAlt, 7),
                     })
                 end
-            end)
-            button.MouseLeave:Connect(function()
+            end))
+            addConn(button.MouseLeave:Connect(function()
                 if not listening then
                     safeTween(button, ANIM.Fast, { BackgroundColor3 = theme.SurfaceAlt })
                 end
-            end)
+            end))
 
-            button.MouseButton1Click:Connect(function()
+            addConn(button.MouseButton1Click:Connect(function()
                 if listening then
                     return
                 end
@@ -2143,6 +2712,12 @@ function XELIB:MakeWindow(config)
                         pcall(function()
                             connection:Disconnect()
                         end)
+                        for index, item in ipairs(Window._connections) do
+                            if item == connection then
+                                table.remove(Window._connections, index)
+                                break
+                            end
+                        end
                         connection = nil
                     end
 
@@ -2174,7 +2749,7 @@ function XELIB:MakeWindow(config)
                 task.delay(5, function()
                     finish(nil)
                 end)
-            end)
+            end))
 
             local function setKey(newKey, silent)
                 if type(newKey) == "string" then
@@ -2196,15 +2771,15 @@ function XELIB:MakeWindow(config)
             end
 
             attachTooltip(row, description)
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
 
-            if type(callback) == "function" and currentKey ~= Enum.KeyCode.Unknown then
+            if fireOnInit and type(callback) == "function" and currentKey ~= Enum.KeyCode.Unknown then
                 task.defer(function()
                     pcall(callback, currentKey)
                 end)
             end
 
-            return {
+            local handle = {
                 Set = function(newKey)
                     return setKey(newKey, true)
                 end,
@@ -2213,6 +2788,8 @@ function XELIB:MakeWindow(config)
                 end,
                 Row = row,
             }
+            attachVisibility(handle, entry)
+            return handle
         end
 
         function tab:AddColorPicker(text, defaultColor, callback, description)
@@ -2246,6 +2823,7 @@ function XELIB:MakeWindow(config)
                 Visible = false,
                 ZIndex = 1200,
             }, screenGui)
+            table.insert(ownedInstances, popup)
             addCorner(popup, 8)
             local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
 
@@ -2338,83 +2916,21 @@ function XELIB:MakeWindow(config)
 
             local isOpen = false
             local activeDrag = nil
+            local dragConnection = nil
 
-            local function close()
-                if not isOpen then
-                    return
-                end
-                isOpen = false
+            local function stopDrag()
                 activeDrag = nil
-                safeTween(popup, ANIM.Fast, {
-                    Size = UDim2.fromOffset(224, 0),
-                })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
-                task.delay(0.16, function()
-                    if not isOpen and popup.Parent then
-                        popup.Visible = false
-                    end
-                end)
-            end
-            table.insert(popovers, close)
-
-            local function open()
-                closePopovers(close)
-                isOpen = true
-
-                local position = swatch.AbsolutePosition
-                local size = swatch.AbsoluteSize
-                local screen = screenGui.AbsoluteSize
-                local wantedHeight = 208
-
-                local x = math.clamp(
-                    position.X + size.X - 224,
-                    8,
-                    math.max(8, screen.X - 232)
-                )
-                local y = position.Y + size.Y + 6
-                if y + wantedHeight > screen.Y - 8 then
-                    y = math.max(8, position.Y - wantedHeight - 6)
+                if dragConnection then
+                    pcall(function()
+                        dragConnection:Disconnect()
+                    end)
+                    dragConnection = nil
                 end
-
-                popup.Position = UDim2.fromOffset(x, y)
-                popup.Size = UDim2.fromOffset(224, 0)
-                popup.Visible = true
-                safeTween(popup, ANIM.Normal, {
-                    Size = UDim2.fromOffset(224, wantedHeight),
-                })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
             end
 
-            swatch.MouseButton1Click:Connect(function()
-                if isOpen then
-                    close()
-                else
-                    open()
-                end
-            end)
-
-            create("TextButton", {
-                Position = UDim2.fromOffset(12, 12),
-                Size = UDim2.fromOffset(156, 156),
-                BackgroundTransparency = 1,
-                Text = "",
-                ZIndex = 1203,
-            }, popup).MouseButton1Down:Connect(function()
-                activeDrag = "saturation"
-            end)
-
-            create("TextButton", {
-                Position = UDim2.fromOffset(180, 12),
-                Size = UDim2.fromOffset(12, 156),
-                BackgroundTransparency = 1,
-                Text = "",
-                ZIndex = 1203,
-            }, popup).MouseButton1Down:Connect(function()
-                activeDrag = "hue"
-            end)
-
-            table.insert(Window._connections, RunService.RenderStepped:Connect(function()
+            local function updateDrag()
                 if not activeDrag or not isOpen or not popup.Parent then
+                    stopDrag()
                     return
                 end
 
@@ -2445,27 +2961,120 @@ function XELIB:MakeWindow(config)
                 end
 
                 render(true)
+            end
+
+            local function startDrag(kind)
+                activeDrag = kind
+                if dragConnection then
+                    pcall(function()
+                        dragConnection:Disconnect()
+                    end)
+                    dragConnection = nil
+                end
+
+                dragConnection = UserInputService.InputChanged:Connect(function(input)
+                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                        and input.UserInputType ~= Enum.UserInputType.Touch then
+                        return
+                    end
+                    updateDrag()
+                end)
+                updateDrag()
+            end
+
+            local closeToken = 0
+            local function close()
+                if not isOpen then
+                    return
+                end
+                isOpen = false
+                closeToken = closeToken + 1
+                local token = closeToken
+                stopDrag()
+                safeTween(popup, ANIM.Fast, {
+                    Size = UDim2.fromOffset(224, 0),
+                })
+                safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
+                task.delay(0.16, function()
+                    if token == closeToken and not isOpen and popup.Parent then
+                        popup.Visible = false
+                    end
+                end)
+            end
+            registerPopover(close, function()
+                return isOpen
+            end, function(mouse)
+                return isInside(popup, mouse) or isInside(swatch, mouse)
+            end)
+
+            local function open()
+                closePopovers(close)
+                isOpen = true
+                closeToken = closeToken + 1
+
+                local position = swatch.AbsolutePosition
+                local size = swatch.AbsoluteSize
+                local screen = screenGui.AbsoluteSize
+                local wantedHeight = 208
+
+                local x = math.clamp(
+                    position.X + size.X - 224,
+                    8,
+                    math.max(8, screen.X - 232)
+                )
+                local y = position.Y + size.Y + 6
+                if y + wantedHeight > screen.Y - 8 then
+                    y = math.max(8, position.Y - wantedHeight - 6)
+                end
+
+                popup.Position = UDim2.fromOffset(x, y)
+                popup.Size = UDim2.fromOffset(224, 0)
+                popup.Visible = true
+                safeTween(popup, ANIM.Normal, {
+                    Size = UDim2.fromOffset(224, wantedHeight),
+                })
+                safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
+            end
+
+            addConn(swatch.MouseButton1Click:Connect(function()
+                if isOpen then
+                    close()
+                else
+                    open()
+                end
+            end))
+
+            addConn(create("TextButton", {
+                Position = UDim2.fromOffset(12, 12),
+                Size = UDim2.fromOffset(156, 156),
+                BackgroundTransparency = 1,
+                Text = "",
+                ZIndex = 1203,
+            }, popup).InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    startDrag("saturation")
+                end
+            end))
+
+            addConn(create("TextButton", {
+                Position = UDim2.fromOffset(180, 12),
+                Size = UDim2.fromOffset(12, 156),
+                BackgroundTransparency = 1,
+                Text = "",
+                ZIndex = 1203,
+            }, popup).InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    startDrag("hue")
+                end
             end))
 
             table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                    activeDrag = nil
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    stopDrag()
                 end
-            end))
-
-            table.insert(Window._connections, UserInputService.InputBegan:Connect(function(input)
-                if not isOpen or (input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch) then
-                    return
-                end
-                task.defer(function()
-                    if not isOpen then return end
-                    local rawMouse = UserInputService:GetMouseLocation()
-                    local inset = GuiService:GetGuiInset()
-                    local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
-                    if not isInside(popup, mouse) and not isInside(swatch, mouse) then
-                        close()
-                    end
-                end)
             end))
 
             local function setColor(color, silent)
@@ -2482,15 +3091,15 @@ function XELIB:MakeWindow(config)
 
             render(false)
             attachTooltip(row, description)
-            addEntry(row, key)
+            local entry = addEntry(row, key, false, description)
 
-            if type(callback) == "function" then
+            if fireOnInit and type(callback) == "function" then
                 task.defer(function()
                     pcall(callback, defaultColor)
                 end)
             end
 
-            return {
+            local handle = {
                 Set = function(color)
                     return setColor(color, true)
                 end,
@@ -2499,6 +3108,8 @@ function XELIB:MakeWindow(config)
                 end,
                 Row = row,
             }
+            attachVisibility(handle, entry)
+            return handle
         end
 
         return tab
@@ -2653,7 +3264,7 @@ function XELIB:MakeWindow(config)
         entry = { dismiss = dismiss }
         table.insert(notifications, entry)
 
-        card.MouseButton1Click:Connect(dismiss)
+        addConn(card.MouseButton1Click:Connect(dismiss))
 
         safeTween(card, ANIM.Normal, { BackgroundTransparency = 0.04 })
         safeTween(cardScale, ANIM.Normal, { Scale = 1 })
@@ -2788,6 +3399,16 @@ function XELIB:MakeWindow(config)
         end
         table.clear(Window._connections)
 
+        for _, object in ipairs(ownedInstances) do
+            if object and object.Parent then
+                pcall(function()
+                    object:Destroy()
+                end)
+            end
+        end
+        table.clear(ownedInstances)
+        table.clear(resizeListeners)
+
         if introGuiRef and introGuiRef.Parent then
             pcall(function()
                 introGuiRef:Destroy()
@@ -2803,10 +3424,10 @@ function XELIB:MakeWindow(config)
             singleton.Toggle = nil
         end
         singleton.Destroy = nil
-        if getgenv then
+        if genv then
             pcall(function()
-                if getgenv().XELIB_SINGLETON == singleton then
-                    getgenv().XELIB_SINGLETON = nil
+                if genv.XELIB_SINGLETON == singleton then
+                    genv.XELIB_SINGLETON = nil
                 end
             end)
         end
@@ -2826,9 +3447,9 @@ function XELIB:MakeWindow(config)
 
     Window.Close = Window.Destroy
 
-    closeButton.MouseButton1Click:Connect(function()
+    addConn(closeButton.MouseButton1Click:Connect(function()
         Window:Destroy()
-    end)
+    end))
 
     local function setMinimized(state)
         isMinimized = state
@@ -2853,14 +3474,14 @@ function XELIB:MakeWindow(config)
         end
     end
 
-    minimizeButton.MouseButton1Click:Connect(function()
+    addConn(minimizeButton.MouseButton1Click:Connect(function()
         setMinimized(not isMinimized)
-    end)
+    end))
 
     if hideButton then
-        hideButton.MouseButton1Click:Connect(function()
+        addConn(hideButton.MouseButton1Click:Connect(function()
             Window:Toggle(false)
-        end)
+        end))
     end
 
     makeDraggable(main, header, screenGui, Window._connections)
@@ -2924,15 +3545,15 @@ function XELIB:MakeWindow(config)
             toggleStroke.Color = active.Stroke
         end)
 
-        toggleButton.MouseEnter:Connect(function()
+        addConn(toggleButton.MouseEnter:Connect(function()
             safeTween(toggleButton, ANIM.Fast, { BackgroundColor3 = theme.SurfaceAlt })
-        end)
-        toggleButton.MouseLeave:Connect(function()
+        end))
+        addConn(toggleButton.MouseLeave:Connect(function()
             safeTween(toggleButton, ANIM.Fast, { BackgroundColor3 = theme.Surface })
-        end)
-        toggleButton.MouseButton1Click:Connect(function()
+        end))
+        addConn(toggleButton.MouseButton1Click:Connect(function()
             Window:Toggle()
-        end)
+        end))
 
         singleton.Toggle = toggleButton
     end
@@ -2949,9 +3570,9 @@ function XELIB:MakeWindow(config)
         end
     end))
 
-    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    addConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
         applyFilter(tabs[activeTabId], searchBox.Text)
-    end)
+    end))
 
     uiScale.Scale = 0.97
     safeTween(uiScale, ANIM.Normal, { Scale = 1 })
@@ -2964,7 +3585,7 @@ function XELIB:MakeWindow(config)
     return Window
 end
 
-local function Create(config)
+local function Create(config: WindowConfig?)
     return XELIB:MakeWindow(config)
 end
 
