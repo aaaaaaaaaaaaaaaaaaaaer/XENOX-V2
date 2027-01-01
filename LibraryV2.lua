@@ -614,13 +614,6 @@ local function attachGui(gui, env)
     local hui = type(env.GetHui) == "function" and env.GetHui() or nil
     local playerGui = getPlayerGui()
 
-    local isStudio = false
-    pcall(function()
-        isStudio = RunService:IsStudio()
-    end)
-    local hasExecutor = hui ~= nil
-        or (type(env.GetGenv) == "function" and env.GetGenv() ~= nil)
-
     local candidates = {}
     if hui then
         table.insert(candidates, hui)
@@ -628,7 +621,10 @@ local function attachGui(gui, env)
     if playerGui then
         table.insert(candidates, playerGui)
     end
-    if isStudio or hasExecutor then
+    -- Fall back to CoreGui only when no other container accepted the gui.
+    -- This keeps Studio and sandboxed environments working without forcing
+    -- CoreGui parenting in normal clients where it is blocked.
+    if #candidates == 0 then
         local okCore, core = pcall(function()
             return CoreGui
         end)
@@ -715,6 +711,10 @@ end
 -- them before the gui is removed.
 local function trackTween(tween)
     local window = XELIB.ActiveWindow
+    if window and window._destroyed then
+        XELIB.ActiveWindow = nil
+        window = nil
+    end
     local list = window and window._tweens
     if not list then
         return
@@ -2125,6 +2125,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     if introEnabled then
         -- The main window waits until the intro has finished or was cancelled.
         main.Visible = false
+        local introToken = generation
         task.spawn(function()
             local ok, err = pcall(runIntro)
             if not ok then
@@ -2136,7 +2137,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end)
             end
             introGuiRef = nil
-            if not Window._destroyed and not introCancelled and isOpen then
+            -- Only show the main window once the intro is fully gone and
+            -- the window is still alive and open. A destroyed or cancelled
+            -- intro never touches visibility.
+            if introToken == generation and not Window._destroyed
+                and not introCancelled and isOpen and main then
                 main.Visible = true
             end
         end)
@@ -3329,8 +3334,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end)
             end))
 
-            table.insert(keybindList, {
-                label = "Keybind",
+            local inlineKeybindListEntry = {
+                label = (type(flag) == "string" and flag ~= "" and flag)
+                    or (row:IsA("TextLabel") and row.Text ~= "" and row.Text)
+                    or "Keybind",
                 getKey = function()
                     return currentKey
                 end,
@@ -3340,7 +3347,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 getActive = function()
                     return active
                 end,
-            })
+            }
+            table.insert(keybindList, inlineKeybindListEntry)
 
             -- Default action for an inline keybind with no callback: toggle
             -- the control it is attached to.
@@ -3352,7 +3360,6 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     handle:Set(handle:Get() ~= true)
                 end
             end
-            -- Move defaultCallback definition? It was defined later. Remove duplicate below.
 
             local inlineEntry = {
                 getKey = function()
@@ -3377,6 +3384,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 callback = callback,
                 defaultCallback = defaultCallback,
                 isInline = true,
+                isVisible = function()
+                    return chip.Parent ~= nil and chip.Visible ~= false
+                end,
             }
             table.insert(keybindEntries, inlineEntry)
 
@@ -3406,8 +3416,29 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end
             inlineHandle.Row = chip
             inlineHandle.Instance = chip
+            inlineHandle.Destroy = function(self)
+                for index = #keybindList, 1, -1 do
+                    if keybindList[index] == inlineKeybindListEntry then
+                        table.remove(keybindList, index)
+                        break
+                    end
+                end
+                for index = #keybindEntries, 1, -1 do
+                    if keybindEntries[index] == inlineEntry then
+                        table.remove(keybindEntries, index)
+                        break
+                    end
+                end
+                if chip and chip.Parent then
+                    pcall(function()
+                        chip:Destroy()
+                    end)
+                end
+                inlineHandle._destroyed = true
+                return true
+            end
 
-            registerFlag(flag, "keybind", inlineHandle, "inline")
+            registerFlag(flag, "keybind", inlineHandle, type(flag) == "string" and flag ~= "" and flag or "inline")
             applyStyle()
             refreshKeybindHud()
             return inlineHandle
@@ -3421,8 +3452,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if typeof(defaultColor) ~= "Color3" then
                 defaultColor = Color3.fromRGB(255, 255, 255)
             end
-            local color = defaultColor
+            local hue, saturation, value = defaultColor:ToHSV()
             local transparency = 0
+            local color = defaultColor
 
             local isLabel = row:IsA("TextLabel")
             local width = isLabel and 26 or 30
@@ -3446,11 +3478,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 chipStroke.Color = active.Stroke
             end)
 
-            local POPUP_W = 150
-            local POPUP_H = 98
+            local POPUP_W = 220
+            local POPUP_H = 260
             local popup = create("Frame", {
                 Name = "InlineColorPopup",
-                Size = UDim2.fromOffset(POPUP_W, POPUP_H),
+                Size = UDim2.fromOffset(POPUP_W, 0),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 ClipsDescendants = true,
@@ -3460,13 +3492,92 @@ function XELIB:MakeWindow(config: WindowConfig?)
             table.insert(ownedInstances, popup)
             addCorner(popup, 8)
             local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
+
+            local saturationBox = create("ImageLabel", {
+                Position = UDim2.fromOffset(10, 10),
+                Size = UDim2.fromOffset(140, 140),
+                BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
+                Image = "rbxassetid://4155801252",
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 1,
+            }, popup)
+            addCorner(saturationBox, 4)
+            local saturationStroke = addStroke(saturationBox, theme.Stroke, 1, 0.6)
+            local saturationCursor = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(saturation, 0, 1 - value, 0),
+                Size = UDim2.fromOffset(10, 10),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 2,
+            }, saturationBox)
+            addCorner(saturationCursor, 5)
+            addStroke(saturationCursor, Color3.new(0, 0, 0), 1, 0.25)
+
+            local hueBar = create("Frame", {
+                Position = UDim2.fromOffset(156, 10),
+                Size = UDim2.fromOffset(12, 140),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 1,
+            }, popup)
+            addCorner(hueBar, 6)
+            create("UIGradient", {
+                Rotation = 90,
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+                    ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)),
+                    ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)),
+                    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+                    ColorSequenceKeypoint.new(0.667, Color3.fromRGB(0, 0, 255)),
+                    ColorSequenceKeypoint.new(0.833, Color3.fromRGB(255, 0, 255)),
+                    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+                }),
+            }, hueBar)
+            local hueCursor = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 0, hue, 0),
+                Size = UDim2.fromOffset(18, 4),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 2,
+            }, hueBar)
+            addCorner(hueCursor, 2)
+            addStroke(hueCursor, Color3.new(0, 0, 0), 1, 0.3)
+
+            local alphaBar = create("Frame", {
+                Position = UDim2.fromOffset(174, 10),
+                Size = UDim2.fromOffset(12, 140),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 1,
+            }, popup)
+            addCorner(alphaBar, 6)
+            create("UIGradient", {
+                Rotation = 90,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0),
+                    NumberSequenceKeypoint.new(1, 1),
+                }),
+            }, alphaBar)
+            local alphaCursor = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 0, transparency, 0),
+                Size = UDim2.fromOffset(18, 4),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 2,
+            }, alphaBar)
+            addCorner(alphaCursor, 2)
+            addStroke(alphaCursor, Color3.new(0, 0, 0), 1, 0.3)
+
             local hexBox = create("TextBox", {
-                Position = UDim2.fromOffset(10, 66),
-                Size = UDim2.fromOffset(130, 22),
+                Position = UDim2.fromOffset(10, 156),
+                Size = UDim2.fromOffset(104, 22),
                 BackgroundColor3 = theme.Surface,
                 BorderSizePixel = 0,
                 Font = FONT_MONO,
-                Text = colorToHex(color),
+                Text = colorToHex(defaultColor),
                 PlaceholderText = "#RRGGBB",
                 PlaceholderColor3 = theme.Muted,
                 TextEditable = true,
@@ -3478,46 +3589,158 @@ function XELIB:MakeWindow(config: WindowConfig?)
             }, popup)
             addCorner(hexBox, 5)
             local hexStroke = addStroke(hexBox, theme.Stroke, 1, 0.3)
+
+            local function makeSmallButton(x, textValue)
+                local button = create("TextButton", {
+                    Position = UDim2.fromOffset(x, 156),
+                    Size = UDim2.fromOffset(46, 22),
+                    BackgroundColor3 = theme.Surface,
+                    BorderSizePixel = 0,
+                    Font = FONT_MEDIUM,
+                    Text = textValue,
+                    TextSize = 10,
+                    TextColor3 = theme.Text,
+                    AutoButtonColor = false,
+                    ZIndex = LAYERS.Popover + 1,
+                }, popup)
+                addCorner(button, 5)
+                local stroke = addStroke(button, theme.Stroke, 1, 0.3)
+                return button, stroke
+            end
+            local copyButton, copyStroke = makeSmallButton(120, "Copy")
+            local pasteButton, pasteStroke = makeSmallButton(170, "Paste")
+
+            local PRESET_HEX = {
+                "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
+                "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
+            }
+            local recentColors = {}
+            local recentSwatches = {}
+
             bindTheme(function(active)
                 popup.BackgroundColor3 = active.SurfaceAlt
                 popupStroke.Color = active.Stroke
+                chipStroke.Color = active.Stroke
+                saturationStroke.Color = active.Stroke
                 hexBox.BackgroundColor3 = active.Surface
                 hexBox.TextColor3 = active.Text
                 hexBox.PlaceholderColor3 = active.Muted
                 hexStroke.Color = active.Stroke
+                copyButton.BackgroundColor3 = active.Surface
+                copyButton.TextColor3 = active.Text
+                copyStroke.Color = active.Stroke
+                pasteButton.BackgroundColor3 = active.Surface
+                pasteButton.TextColor3 = active.Text
+                pasteStroke.Color = active.Stroke
             end)
 
+            local hexFocused = false
             local inlineHandle = {}
-            local function applyColor(value, nextTransparency, silent)
-                if type(value) == "string" then
-                    local parsed, parsedTransparency = parseHexColor(value)
-                    if not parsed then
-                        return false
-                    end
-                    value = parsed
-                    if nextTransparency == nil then
-                        nextTransparency = parsedTransparency
-                    end
-                end
-                if typeof(value) ~= "Color3" then
-                    return false
-                end
-                color = value
-                if nextTransparency ~= nil then
-                    transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
-                end
+            local applyColor = nil
+
+            local function render(fire)
+                color = Color3.fromHSV(hue, saturation, value)
+                saturationBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+                saturationCursor.Position = UDim2.new(saturation, 0, 1 - value, 0)
+                hueCursor.Position = UDim2.new(0.5, 0, hue, 0)
+                alphaBar.BackgroundColor3 = color
+                alphaCursor.Position = UDim2.new(0.5, 0, transparency, 0)
                 chip.BackgroundColor3 = color
                 chip.BackgroundTransparency = transparency
-                hexBox.Text = colorToHex(color)
+                if not hexFocused then
+                    hexBox.Text = colorToHex(color)
+                end
                 emitChange(inlineHandle)
-                if not silent then
+                if fire then
                     fireCallback(callback, color, transparency)
                 end
-                return true
+            end
+
+            local function rebuildRecents()
+                for _, button in ipairs(recentSwatches) do
+                    if button and button.Parent then
+                        button:Destroy()
+                    end
+                end
+                table.clear(recentSwatches)
+                for index, hex in ipairs(recentColors) do
+                    local c = hexToColor(hex)
+                    if c then
+                        local button = create("TextButton", {
+                            Position = UDim2.fromOffset(10 + (index - 1) * 22, 212),
+                            Size = UDim2.fromOffset(18, 18),
+                            BackgroundColor3 = c,
+                            BorderSizePixel = 0,
+                            Text = "",
+                            AutoButtonColor = false,
+                            ZIndex = LAYERS.Popover + 1,
+                        }, popup)
+                        addCorner(button, 4)
+                        addStroke(button, theme.Stroke, 1, 0.2)
+                        addConn(button.MouseButton1Click:Connect(function()
+                            applyColor(c, 0, true, true)
+                        end))
+                        table.insert(recentSwatches, button)
+                    end
+                end
+            end
+
+            local function rememberCurrent()
+                local hex = colorToHex(Color3.fromHSV(hue, saturation, value))
+                for index, existing in ipairs(recentColors) do
+                    if existing == hex then
+                        table.remove(recentColors, index)
+                        break
+                    end
+                end
+                table.insert(recentColors, 1, hex)
+                while #recentColors > 8 do
+                    table.remove(recentColors)
+                end
+                rebuildRecents()
             end
 
             local isOpen = false
             local closeToken = 0
+            local activeDrag = nil
+            local function stopDrag()
+                activeDrag = nil
+            end
+            table.insert(dragStops, stopDrag)
+
+            local function updateDrag()
+                if not activeDrag or not isOpen or not popup.Parent then
+                    stopDrag()
+                    return
+                end
+                local rawMouse = UserInputService:GetMouseLocation()
+                local inset = GuiService:GetGuiInset()
+                local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
+                if activeDrag == "hue" then
+                    hue = math.clamp(
+                        (mouse.Y - hueBar.AbsolutePosition.Y)
+                            / math.max(hueBar.AbsoluteSize.Y, 1), 0, 1)
+                elseif activeDrag == "alpha" then
+                    transparency = math.clamp(
+                        (mouse.Y - alphaBar.AbsolutePosition.Y)
+                            / math.max(alphaBar.AbsoluteSize.Y, 1), 0, 1)
+                else
+                    saturation = math.clamp(
+                        (mouse.X - saturationBox.AbsolutePosition.X)
+                            / math.max(saturationBox.AbsoluteSize.X, 1), 0, 1)
+                    value = 1 - math.clamp(
+                        (mouse.Y - saturationBox.AbsolutePosition.Y)
+                            / math.max(saturationBox.AbsoluteSize.Y, 1), 0, 1)
+                end
+                render(true)
+            end
+
+            local function startDrag(kind)
+                beginDrag(alphaBar, updateDrag, stopDrag)
+                activeDrag = kind
+                updateDrag()
+            end
+
             local function close()
                 if not isOpen then
                     return
@@ -3525,6 +3748,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 isOpen = false
                 closeToken = closeToken + 1
                 local token = closeToken
+                stopDrag()
                 safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, 0) })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
                 local gen = generation
@@ -3537,7 +3761,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                 end)
             end
-            registerPopover(close, function()
+            local popoverEntry = registerPopover(close, function()
                 return isOpen
             end, function(mouse)
                 return isInside(popup, mouse) or isInside(chip, mouse)
@@ -3551,10 +3775,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 local size = chip.AbsoluteSize
                 local screen = screenGui.AbsoluteSize
                 local x = math.clamp(
-                    position.X + size.X - POPUP_W,
-                    8,
-                    math.max(8, screen.X - POPUP_W - 8)
-                )
+                    position.X + size.X - POPUP_W, 8,
+                    math.max(8, screen.X - POPUP_W - 8))
                 local y = position.Y + size.Y + 6
                 if y + POPUP_H > screen.Y - 8 then
                     y = math.max(8, position.Y - POPUP_H - 6)
@@ -3562,7 +3784,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 popup.Position = UDim2.fromOffset(x, y)
                 popup.Size = UDim2.fromOffset(POPUP_W, 0)
                 popup.Visible = true
-                safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, POPUP_H) })
+                safeTween(popup, ANIM.Normal, { Size = UDim2.fromOffset(POPUP_W, POPUP_H) })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
             end
 
@@ -3574,19 +3796,34 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
             end))
 
-            local PRESET_HEX = {
-                "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
-                "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
-            }
+            local function addHitbox(x, y, width, height, kind)
+                local hitbox = create("TextButton", {
+                    Position = UDim2.fromOffset(x, y),
+                    Size = UDim2.fromOffset(width, height),
+                    BackgroundTransparency = 1,
+                    Text = "",
+                    Active = false,
+                    AutoButtonColor = false,
+                    ZIndex = LAYERS.Popover + 3,
+                }, popup)
+                addConn(hitbox.InputBegan:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.Touch then
+                        startDrag(kind)
+                    end
+                end))
+            end
+            addHitbox(10, 10, 140, 140, "saturation")
+            addHitbox(156, 10, 12, 140, "hue")
+            addHitbox(174, 10, 12, 140, "alpha")
+
+            -- Preset swatches.
             for index, hex in ipairs(PRESET_HEX) do
                 local preset = hexToColor(hex)
                 if preset then
                     local button = create("TextButton", {
-                        Position = UDim2.fromOffset(
-                            10 + ((index - 1) % 4) * 32,
-                            8 + math.floor((index - 1) / 4) * 28
-                        ),
-                        Size = UDim2.fromOffset(28, 22),
+                        Position = UDim2.fromOffset(10 + (index - 1) * 24, 184),
+                        Size = UDim2.fromOffset(20, 20),
                         BackgroundColor3 = preset,
                         BorderSizePixel = 0,
                         Text = "",
@@ -3596,17 +3833,84 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     addCorner(button, 4)
                     addStroke(button, theme.Stroke, 1, 0.2)
                     addConn(button.MouseButton1Click:Connect(function()
-                        applyColor(preset, 0, false)
-                        close()
+                        applyColor(preset, 0, true, true)
                     end))
                 end
             end
 
+            addConn(hexBox.Focused:Connect(function()
+                hexFocused = true
+                hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
+            end))
             addConn(hexBox.FocusLost:Connect(function()
-                if not applyColor(hexBox.Text, nil, false) then
-                    hexBox.Text = colorToHex(color)
+                hexFocused = false
+                local parsedColor, parsedTransparency = parseHexColor(hexBox.Text)
+                if parsedColor then
+                    applyColor(parsedColor, parsedTransparency, true, true)
+                else
+                    hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
                 end
             end))
+
+            addConn(copyButton.MouseButton1Click:Connect(function()
+                local c = Color3.fromHSV(hue, saturation, value)
+                local hex = colorToHex(c)
+                if transparency > 0 then
+                    hex = hex .. string.format("%02X", clampChannel((1 - transparency) * 255))
+                end
+                copyToClipboard(hex)
+                copyButton.Text = "Copied"
+                local gen = generation
+                task.delay(1, function()
+                    if Window._destroyed or gen ~= generation then
+                        return
+                    end
+                    if copyButton.Parent then
+                        copyButton.Text = "Copy"
+                    end
+                end)
+            end))
+            addConn(pasteButton.MouseButton1Click:Connect(function()
+                if type(env.ReadClipboard) ~= "function" then
+                    return
+                end
+                local ok, clip = pcall(env.ReadClipboard)
+                if not ok or type(clip) ~= "string" then
+                    return
+                end
+                local parsedColor, parsedTransparency = parseHexColor(clip)
+                if parsedColor then
+                    applyColor(parsedColor, parsedTransparency or 0, true, true)
+                end
+            end))
+
+            applyColor = function(value, nextTransparency, fire, remember)
+                if type(value) == "string" then
+                    local parsedColor, parsedTransparency = parseHexColor(value)
+                    if not parsedColor then
+                        return false
+                    end
+                    value = parsedColor
+                    if nextTransparency == nil then
+                        nextTransparency = parsedTransparency
+                    end
+                end
+                if typeof(value) ~= "Color3" then
+                    return false
+                end
+                hue, saturation, value = value:ToHSV()
+                if nextTransparency ~= nil then
+                    transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
+                end
+                if remember then
+                    rememberCurrent()
+                end
+                render(fire == true)
+                return true
+            end
+
+            render(false)
+            rebuildRecents()
 
             inlineHandle.Set = function(a, b, c)
                 local value, silent
@@ -3615,36 +3919,61 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 else
                     value, silent = a, b
                 end
-                return applyColor(value, nil, silent == true)
+                return applyColor(value, nil, silent ~= true, true)
             end
             inlineHandle.Get = function()
-                return color
+                return Color3.fromHSV(hue, saturation, value)
             end
             inlineHandle.GetTransparency = function()
                 return transparency
             end
             inlineHandle.SetTransparency = function(a, b, c)
-                local value, silent
+                local val, silent
                 if a == inlineHandle then
-                    value, silent = b, c
+                    val, silent = b, c
                 else
-                    value, silent = a, b
+                    val, silent = a, b
                 end
-                local number = finiteNumber(value)
+                local number = finiteNumber(val)
                 if number == nil then
                     return false
                 end
                 transparency = math.clamp(number, 0, 1)
                 chip.BackgroundTransparency = transparency
+                render(false)
                 if silent ~= true then
-                    fireCallback(callback, color, transparency)
+                    fireCallback(callback, Color3.fromHSV(hue, saturation, value), transparency)
                 end
                 return true
             end
             inlineHandle.Row = chip
             inlineHandle.Instance = chip
 
-            registerFlag(flag, "color", inlineHandle, "inline")
+            inlineHandle.Destroy = function(self)
+                if type(close) == "function" then
+                    pcall(close)
+                end
+                for index = #popovers, 1, -1 do
+                    if popovers[index] == popoverEntry then
+                        table.remove(popovers, index)
+                        break
+                    end
+                end
+                if popup and popup.Parent then
+                    pcall(function()
+                        popup:Destroy()
+                    end)
+                end
+                if chip and chip.Parent then
+                    pcall(function()
+                        chip:Destroy()
+                    end)
+                end
+                inlineHandle._destroyed = true
+                return true
+            end
+
+            registerFlag(flag, "color", inlineHandle, type(flag) == "string" and flag ~= "" and flag or "inline")
             return inlineHandle
         end
 
@@ -3994,6 +4323,15 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return enabled
                 end,
                 Row = row,
+                Destroy = function(self)
+                    if row and row.Parent then
+                        pcall(function()
+                            row:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
             attachVisibility(handle, entry)
             addInlineMethods(handle, row)
@@ -4190,6 +4528,21 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return value
                 end,
                 Row = row,
+                Destroy = function(self)
+                    for index = #dragStops, 1, -1 do
+                        if dragStops[index] == stopSliderDrag then
+                            table.remove(dragStops, index)
+                            break
+                        end
+                    end
+                    if row and row.Parent then
+                        pcall(function()
+                            row:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
             attachVisibility(handle, entry)
             registerFlag(flag, "slider", handle, name)
@@ -4440,6 +4793,47 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
             local optionButtons = {}
             local query = ""
+
+            local playersHooked = false
+            local function pruneSelection()
+                if multi then
+                    local nextMap = {}
+                    for _, item in ipairs(items) do
+                        if selectedMap[item] then
+                            nextMap[item] = true
+                        end
+                    end
+                    selectedMap = nextMap
+                else
+                    local stillValid = false
+                    for _, item in ipairs(items) do
+                        if item == selected then
+                            stillValid = true
+                            break
+                        end
+                    end
+                    if not stillValid then
+                        selected = items[1]
+                    end
+                end
+            end
+
+            local function hookPlayers()
+                if playersHooked then
+                    return
+                end
+                playersHooked = true
+                addConn(Players.PlayerAdded:Connect(function()
+                    if handle then
+                        handle:RefreshPlayers(true)
+                    end
+                end))
+                addConn(Players.PlayerRemoving:Connect(function()
+                    if handle then
+                        handle:RefreshPlayers(true)
+                    end
+                end))
+            end
             local handle = nil
 
             local function filteredItems()
@@ -4526,7 +4920,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                 end)
             end
-            registerPopover(close, function()
+            local popoverEntry = registerPopover(close, function()
                 return isOpen
             end, function(mouse)
                 return isInside(popup, mouse) or isInside(button, mouse)
@@ -4822,26 +5216,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                     items = nextItems
 
-                    if multi then
-                        local nextMap = {}
-                        for _, item in ipairs(items) do
-                            if selectedMap[item] then
-                                nextMap[item] = true
-                            end
-                        end
-                        selectedMap = nextMap
-                    else
-                        local stillValid = false
-                        for _, item in ipairs(items) do
-                            if item == selected then
-                                stillValid = true
-                                break
-                            end
-                        end
-                        if not stillValid then
-                            selected = items[1]
-                        end
-                    end
+                    pruneSelection()
 
                     rebuildOptions()
                     if isOpen then
@@ -4924,26 +5299,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                     table.sort(names)
                     items = names
-                    if multi then
-                        local nextMap = {}
-                        for _, item in ipairs(items) do
-                            if selectedMap[item] then
-                                nextMap[item] = true
-                            end
-                        end
-                        selectedMap = nextMap
-                    else
-                        local stillValid = false
-                        for _, item in ipairs(items) do
-                            if item == selected then
-                                stillValid = true
-                                break
-                            end
-                        end
-                        if not stillValid then
-                            selected = items[1]
-                        end
-                    end
+                    pruneSelection()
+                    hookPlayers()
                     rebuildOptions()
                     if isOpen then
                         close()
@@ -4964,6 +5321,29 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end,
                 Multi = multi,
                 Row = row,
+                Destroy = function(self)
+                    if type(close) == "function" then
+                        pcall(close)
+                    end
+                    for index = #popovers, 1, -1 do
+                        if popovers[index] == popoverEntry then
+                            table.remove(popovers, index)
+                            break
+                        end
+                    end
+                    if popup and popup.Parent then
+                        pcall(function()
+                            popup:Destroy()
+                        end)
+                    end
+                    if row and row.Parent then
+                        pcall(function()
+                            row:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
 
             attachTooltip(row, description)
@@ -5083,6 +5463,15 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return current
                 end,
                 Row = row,
+                Destroy = function(self)
+                    if row and row.Parent then
+                        pcall(function()
+                            row:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
             attachVisibility(handle, entry)
             registerFlag(flag, "input", handle, name)
@@ -5367,7 +5756,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 return true
             end
 
-            table.insert(keybindList, {
+            local keybindListEntry = {
                 label = key,
                 getKey = function()
                     return currentKey
@@ -5378,7 +5767,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 getActive = function()
                     return active
                 end,
-            })
+            }
+            table.insert(keybindList, keybindListEntry)
 
             -- Register in the shared input dispatcher.
             local keyEntry = {
@@ -5404,6 +5794,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 callback = callback,
                 defaultCallback = nil,
                 isInline = false,
+                isVisible = function()
+                    return row.Parent ~= nil and row.Visible ~= false
+                end,
             }
             table.insert(keybindEntries, keyEntry)
 
@@ -5441,6 +5834,27 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return active == true
                 end,
                 Row = row,
+                Destroy = function(self)
+                    for index = #keybindList, 1, -1 do
+                        if keybindList[index] == keybindListEntry then
+                            table.remove(keybindList, index)
+                            break
+                        end
+                    end
+                    for index = #keybindEntries, 1, -1 do
+                        if keybindEntries[index] == keyEntry then
+                            table.remove(keybindEntries, index)
+                            break
+                        end
+                    end
+                    if row and row.Parent then
+                        pcall(function()
+                            row:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
             attachVisibility(handle, entry)
             registerFlag(flag, "keybind", handle, name)
@@ -5459,6 +5873,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return
                 end
                 for _, entry in ipairs(keybindEntries) do
+                    if type(entry.isVisible) == "function" and not entry.isVisible() then
+                        continue
+                    end
                     if entry.isListening() then
                     else
                         local currentKey = entry.getKey()
@@ -5498,6 +5915,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return
                 end
                 for _, entry in ipairs(keybindEntries) do
+                    if type(entry.isVisible) == "function" and not entry.isVisible() then
+                        continue
+                    end
                     if entry.isListening() then
                     else
                         local currentKey = entry.getKey()
@@ -5887,7 +6307,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                 end)
             end
-            registerPopover(close, function()
+            local popoverEntry = registerPopover(close, function()
                 return isOpen
             end, function(mouse)
                 return isInside(popup, mouse) or isInside(swatch, mouse)
@@ -6096,6 +6516,29 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return true
                 end,
                 Row = row,
+                Destroy = function(self)
+                    if type(close) == "function" then
+                        pcall(close)
+                    end
+                    for index = #popovers, 1, -1 do
+                        if popovers[index] == popoverEntry then
+                            table.remove(popovers, index)
+                            break
+                        end
+                    end
+                    if popup and popup.Parent then
+                        pcall(function()
+                            popup:Destroy()
+                        end)
+                    end
+                    if swatch and swatch.Parent then
+                        pcall(function()
+                            swatch:Destroy()
+                        end)
+                    end
+                    handle._destroyed = true
+                    return true
+                end,
             }
             attachVisibility(handle, entry)
             registerFlag(flag, "color", handle, name)
@@ -7024,6 +7467,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     function Window:SetDisplayOrder(order)
         order = tonumber(order)
         if not order then
+            warn("[XELIB] SetDisplayOrder: expected a number, got " .. type(order))
             return
         end
         displayOrder = math.clamp(math.floor(order), 0, 1000)
@@ -7034,6 +7478,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     function Window:SetScale(value)
         local number = finiteNumber(value)
         if number == nil then
+            warn("[XELIB] SetScale: expected a number, got " .. type(value))
             return false
         end
         currentScale = math.clamp(number, 0.5, 1.5)
@@ -7697,11 +8142,23 @@ function XELIB:MakeWindow(config: WindowConfig?)
         parent:AddButton("Reset to defaults", function()
             Window:ResetToDefaults()
         end, "Put every control back to its default value")
+        local autoloadInput = parent:AddInput(
+            "Autoload config name",
+            Window:GetAutoload() or "default",
+            nil,
+            "Which saved config Autoload loads on start"
+        )
+        parent:AddButton("Sync autoload name", function()
+            local current = Window:GetAutoload()
+            if type(autoloadInput.Set) == "function" then
+                autoloadInput:Set(current or "default", true)
+            end
+        end, "Read the current autoload target back into the box", "secondary")
         parent:AddToggle(
             "Autoload this config",
             Window:GetAutoload() ~= nil,
             function(enabled)
-                Window:SetAutoload(enabled == true, currentName())
+                Window:SetAutoload(enabled == true, autoloadInput:Get())
             end,
             "Load this config on start in this place"
         )
@@ -7719,6 +8176,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
             end
             if not preset then
+                warn("[XELIB] SetTheme: unknown theme preset '" .. tostring(newTheme) .. "'")
                 return
             end
             theme = mergeTheme(DEFAULT_THEME, preset, warnedThemeKeys)
@@ -7727,6 +8185,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return
         end
         if type(newTheme) ~= "table" then
+            warn("[XELIB] SetTheme: expected a preset name or theme table, got " .. type(newTheme))
             return
         end
         theme = mergeTheme(theme, newTheme, warnedThemeKeys)
@@ -8286,8 +8745,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
         local frames = 0
         local elapsed = 0
+        local cachedPingItem = nil
         table.insert(Window._connections, RunService.Heartbeat:Connect(function(dt)
-            if not watermarkFrame or not watermarkFrame.Visible then
+            if Window._destroyed or not watermarkFrame or not watermarkFrame.Visible then
                 return
             end
             frames = frames + 1
@@ -8300,9 +8760,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
             elapsed = 0
             local pingText = "-"
             pcall(function()
-                local stats = game:GetService("Stats")
-                local item = stats.Network.ServerStatsItem["Data Ping"]
-                pingText = tostring(math.floor(tonumber(item:GetValue()) or 0))
+                if not cachedPingItem then
+                    local stats = game:GetService("Stats")
+                    cachedPingItem = stats.Network.ServerStatsItem["Data Ping"]
+                end
+                if cachedPingItem then
+                    pingText = tostring(math.floor(tonumber(cachedPingItem:GetValue()) or 0))
+                end
             end)
             watermarkLabel.Text = prefix .. "  |  " .. tostring(fps) .. " FPS  |  "
                 .. pingText .. " ms"
