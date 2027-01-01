@@ -146,14 +146,34 @@ local function clampChannel(value)
     return math.clamp(math.floor(value + 0.5), 0, 255)
 end
 
+-- Returns the number when it is a finite number, otherwise nil.
+-- Guards sliders and other numeric controls against NaN and inf.
+local function finiteNumber(value)
+    value = tonumber(value)
+    if value == nil or value ~= value or value == math.huge or value == -math.huge then
+        return nil
+    end
+    return value
+end
+
 local function roundTo(value, step)
-    if type(step) ~= "number" or step <= 0 then
+    value = finiteNumber(value)
+    if value == nil then
+        return nil
+    end
+    if type(step) ~= "number" or step <= 0 or step ~= step or step == math.huge then
         return value
     end
-    return math.floor(value / step + 0.5) * step
+    local result = math.floor(value / step + 0.5) * step
+    -- Clean floating point drift such as 0.30000000000000004.
+    return tonumber(string.format("%.12g", result))
 end
 
 local function formatNumber(value, format)
+    if type(value) ~= "number" or value ~= value
+        or value == math.huge or value == -math.huge then
+        return "0"
+    end
     if type(format) == "function" then
         local ok, text = pcall(format, value)
         if ok and text ~= nil then
@@ -168,29 +188,25 @@ local function formatNumber(value, format)
     return text
 end
 
+-- Moves a color toward white (positive) or black (negative). This keeps
+-- hue and saturation, unlike adding the amount to raw RGB channels.
 local function shiftColor(color, amount)
-    return Color3.fromRGB(
-        clampChannel(color.R * 255 + amount),
-        clampChannel(color.G * 255 + amount),
-        clampChannel(color.B * 255 + amount)
-    )
+    local alpha = math.clamp(math.abs(amount) / 255, 0, 1)
+    if amount >= 0 then
+        return color:Lerp(Color3.new(1, 1, 1), alpha)
+    end
+    return color:Lerp(Color3.new(0, 0, 0), alpha)
 end
 
+-- Executor globals this library looks up: getgenv, gethui, protectgui,
+-- protect_gui and syn (with syn.protect_gui). getfenv is not touched, so
+-- the library does not read shared script environments.
 local function readExecutorGlobal(name)
     local ok, value = pcall(function()
         return _G[name]
     end)
     if ok and value ~= nil then
         return value
-    end
-    local okEnv, env = pcall(function()
-        if type(getfenv) == "function" then
-            return getfenv(0)
-        end
-        return nil
-    end)
-    if okEnv and type(env) == "table" then
-        return env[name]
     end
     return nil
 end
@@ -249,19 +265,52 @@ local function getSafeParent(env)
     env = env or Environment
     local hui = type(env.GetHui) == "function" and env.GetHui() or nil
     if hui then
-        return hui
+        return hui, "executor"
     end
     local playerGui = getPlayerGui()
     if playerGui and playerGui.Parent then
-        return playerGui
+        return playerGui, "playerGui"
     end
     local okCore, core = pcall(function()
         return CoreGui
     end)
     if okCore and core then
-        return core
+        return core, "coreGui"
     end
-    return playerGui or CoreGui
+    return nil, nil
+end
+
+-- Parents a gui into the first container that accepts it: the executor
+-- container first, then PlayerGui (Studio), then CoreGui.
+-- Returns true when the gui got a parent and false when every container failed.
+local function attachGui(gui, env)
+    env = env or Environment
+    local hui = type(env.GetHui) == "function" and env.GetHui() or nil
+    local playerGui = getPlayerGui()
+    local okCore, core = pcall(function()
+        return CoreGui
+    end)
+
+    local candidates = {}
+    if hui then
+        table.insert(candidates, hui)
+    end
+    if playerGui then
+        table.insert(candidates, playerGui)
+    end
+    if okCore and core then
+        table.insert(candidates, core)
+    end
+
+    for _, parent in ipairs(candidates) do
+        local ok = pcall(function()
+            gui.Parent = parent
+        end)
+        if ok and gui.Parent then
+            return true
+        end
+    end
+    return false
 end
 
 local function protectGui(gui, env)
@@ -272,10 +321,32 @@ local function protectGui(gui, env)
     return env.ProtectGui(gui) == true
 end
 
+-- Properties are set in a fixed order. CanvasSize comes before
+-- AutomaticCanvasSize. Size and Position are set last, before Parent.
+local PROPERTY_ORDER = {
+    CanvasSize = 1,
+    Size = 3,
+    Position = 3,
+}
+
 local function create(className, properties, parent)
     local object = Instance.new(className)
-    for property, value in pairs(properties or {}) do
-        object[property] = value
+    if properties then
+        local keys = {}
+        for property in pairs(properties) do
+            table.insert(keys, property)
+        end
+        table.sort(keys, function(a, b)
+            local pa = PROPERTY_ORDER[a] or 2
+            local pb = PROPERTY_ORDER[b] or 2
+            if pa ~= pb then
+                return pa < pb
+            end
+            return tostring(a) < tostring(b)
+        end)
+        for _, property in ipairs(keys) do
+            object[property] = properties[property]
+        end
     end
     if parent then
         object.Parent = parent
@@ -323,6 +394,8 @@ local function colorToHex(color)
     )
 end
 
+-- Bounding-box check. It does not account for rotation or for
+-- ClipsDescendants on parent frames.
 local function isInside(object, point)
     if not object or not object.Parent or not object.Visible then
         return false
@@ -333,25 +406,51 @@ local function isInside(object, point)
         and point.Y >= position.Y and point.Y <= position.Y + size.Y
 end
 
+-- Bounded cache for text measurements. The same text, font, size and
+-- width returns the cached result without a new params instance.
+local TEXT_BOUNDS_CACHE = {}
+local TEXT_BOUNDS_CACHE_LIMIT = 256
+local TEXT_BOUNDS_CACHE_SIZE = 0
+
 local function measureText(text, font, textSize, width)
+    local plain = tostring(text)
+    local key = plain .. "\0" .. tostring(font) .. "\0"
+        .. tostring(textSize) .. "\0" .. tostring(width)
+    local cached = TEXT_BOUNDS_CACHE[key]
+    if cached then
+        return cached
+    end
+
+    local result = nil
     local ok, bounds = pcall(function()
         local params = Instance.new("GetTextBoundsParams")
-        params.Text = tostring(text)
+        params.Text = plain
         params.Font = font
         params.Size = textSize
         params.Width = width
         return TextService:GetTextBoundsAsync(params)
     end)
     if ok and typeof(bounds) == "Vector2" then
-        return bounds
+        result = bounds
+    else
+        result = TextService:GetTextSize(
+            plain,
+            textSize,
+            font,
+            Vector2.new(width, 1000)
+        )
     end
-    return TextService:GetTextSize(
-        tostring(text),
-        textSize,
-        font,
-        Vector2.new(width, 1000)
-    )
+
+    if TEXT_BOUNDS_CACHE_SIZE >= TEXT_BOUNDS_CACHE_LIMIT then
+        table.clear(TEXT_BOUNDS_CACHE)
+        TEXT_BOUNDS_CACHE_SIZE = 0
+    end
+    TEXT_BOUNDS_CACHE[key] = result
+    TEXT_BOUNDS_CACHE_SIZE = TEXT_BOUNDS_CACHE_SIZE + 1
+    return result
 end
+
+local warnedThemeKeys = {}
 
 local function mergeTheme(base, override)
     local merged = {}
@@ -362,10 +461,28 @@ local function mergeTheme(base, override)
         for key, value in pairs(override) do
             if merged[key] ~= nil and typeof(value) == typeof(merged[key]) then
                 merged[key] = value
+            elseif not warnedThemeKeys[key] then
+                warnedThemeKeys[key] = true
+                warn("[XELIB] unknown or invalid theme key: " .. tostring(key))
             end
         end
     end
     return merged
+end
+
+-- Runs a user callback in its own thread. One bad callback cannot freeze
+-- the UI thread.
+local function fireCallback(callback, ...)
+    if type(callback) ~= "function" then
+        return
+    end
+    local args = table.pack(...)
+    task.spawn(function()
+        local ok, err = pcall(callback, table.unpack(args, 1, args.n))
+        if not ok then
+            warn("[XELIB] callback error: " .. tostring(err))
+        end
+    end)
 end
 
 local function makeDraggable(frame, handle, gui, connections)
@@ -394,18 +511,22 @@ local function makeDraggable(frame, handle, gui, connections)
             return
         end
 
+        stopDragging()
+
         local absolute = frame.AbsolutePosition
         frame.Position = UDim2.fromOffset(absolute.X, absolute.Y)
         dragging = true
         startMouse = input.Position
         startPosition = frame.Position
 
-        if moveConnection then
-            moveConnection:Disconnect()
-        end
-
+        -- The move connection lives only as long as the drag. It is not
+        -- added to `connections`, so dead handles do not pile up there.
         moveConnection = UserInputService.InputChanged:Connect(function(changed)
             if not dragging then
+                return
+            end
+            if changed.UserInputState == Enum.UserInputState.Cancel then
+                stopDragging()
                 return
             end
             if changed.UserInputType ~= Enum.UserInputType.MouseMovement
@@ -413,16 +534,20 @@ local function makeDraggable(frame, handle, gui, connections)
                 return
             end
 
+            local guiSize = gui.AbsoluteSize
+            if guiSize.X <= 0 or guiSize.Y <= 0 then
+                return
+            end
+
             local delta = changed.Position - startMouse
-            local limitX = math.max(0, gui.AbsoluteSize.X - frame.AbsoluteSize.X)
-            local limitY = math.max(0, gui.AbsoluteSize.Y - frame.AbsoluteSize.Y)
+            local limitX = math.max(0, guiSize.X - frame.AbsoluteSize.X)
+            local limitY = math.max(0, guiSize.Y - frame.AbsoluteSize.Y)
 
             frame.Position = UDim2.fromOffset(
                 math.clamp(startPosition.X.Offset + delta.X, 0, limitX),
                 math.clamp(startPosition.Y.Offset + delta.Y, 0, limitY)
             )
         end)
-        table.insert(connections, moveConnection)
     end)
 
     local release = UserInputService.InputEnded:Connect(function(input)
@@ -451,13 +576,16 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local previous = genv.XELIB_SINGLETON
             if type(previous) == "table" then
                 if type(previous.Destroy) == "function" then
+                    -- Destroy is idempotent and removes the gui and toggle.
                     previous.Destroy()
-                end
-                if typeof(previous.Gui) == "Instance" and previous.Gui.Parent then
-                    previous.Gui:Destroy()
-                end
-                if typeof(previous.Toggle) == "Instance" and previous.Toggle.Parent then
-                    previous.Toggle:Destroy()
+                else
+                    -- Fallback for an older window object without Destroy.
+                    if typeof(previous.Gui) == "Instance" and previous.Gui.Parent then
+                        previous.Gui:Destroy()
+                    end
+                    if typeof(previous.Toggle) == "Instance" and previous.Toggle.Parent then
+                        previous.Toggle:Destroy()
+                    end
                 end
             end
             genv.XELIB_SINGLETON = nil
@@ -714,10 +842,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         DisplayOrder = 50,
     })
     protectGui(screenGui, env)
-    screenGui.Parent = getSafeParent(env)
-    if not screenGui.Parent then
-        screenGui.Parent = getPlayerGui() or CoreGui
-    end
+    attachGui(screenGui, env)
 
     local displayOrder = 50
     local singleton = { Gui = screenGui }
@@ -734,14 +859,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return
         end
         protectGui(screenGui, env)
-        local parent = getSafeParent(env)
-        if not parent then
-            return
+        if attachGui(screenGui, env) then
+            pcall(function()
+                screenGui.DisplayOrder = displayOrder
+            end)
         end
-        pcall(function()
-            screenGui.Parent = parent
-            screenGui.DisplayOrder = displayOrder
-        end)
     end
 
     table.insert(Window._connections, screenGui.AncestryChanged:Connect(function(_, parent)
@@ -761,7 +883,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             DisplayOrder = 90,
         })
         protectGui(introGui, env)
-        introGui.Parent = getSafeParent(env)
+        attachGui(introGui, env)
         introGuiRef = introGui
 
         local backdrop = create("Frame", {
@@ -1361,6 +1483,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
 
         activeTabId = id
+        closePopovers()
         for otherId, other in pairs(tabs) do
             other.page.Visible = otherId == id
             other.setActive(otherId == id)
@@ -1819,9 +1942,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 safeTween(buttonStroke, ANIM.Fast, { Transparency = primary and 0 or 0.25 })
             end))
             addConn(button.MouseButton1Click:Connect(function()
-                if type(callback) == "function" then
-                    pcall(callback)
-                end
+                fireCallback(callback)
             end))
 
             attachTooltip(button, description)
@@ -1874,8 +1995,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     Position = UDim2.new(0, enabled and 21 or 3, 0.5, -7),
                 })
                 syncLabels()
-                if fire and type(callback) == "function" then
-                    pcall(callback, enabled)
+                if fire then
+                    fireCallback(callback, enabled)
                 end
             end
 
@@ -1892,10 +2013,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             syncLabels()
             local entry = addEntry(row, key, false, description)
 
-            if fireOnInit and enabled and type(callback) == "function" then
-                task.defer(function()
-                    pcall(callback, true)
-                end)
+            if fireOnInit and enabled then
+                fireCallback(callback, true)
             end
 
             local handle = {
@@ -1913,18 +2032,19 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
         function tab:AddSlider(text, min, max, default, callback, description, step, format)
             local key = tostring(text)
-            min = tonumber(min) or 0
-            max = tonumber(max) or 100
+            min = finiteNumber(min) or 0
+            max = finiteNumber(max) or 100
             if min > max then
                 min, max = max, min
             end
 
-            step = tonumber(step)
+            step = finiteNumber(step)
             if step and step <= 0 then
                 step = nil
             end
 
-            local value = math.clamp(roundTo(tonumber(default) or min, step), min, max)
+            local startValue = finiteNumber(default) or min
+            local value = math.clamp(roundTo(startValue, step) or startValue, min, max)
 
             local row = makeRow(58)
             local label = makeRowTitle(row, key, 90)
@@ -1978,21 +2098,26 @@ function XELIB:MakeWindow(config: WindowConfig?)
             addCorner(knob, 2)
 
             local hitbox = create("TextButton", {
-                Position = UDim2.fromOffset(12, 31),
-                Size = UDim2.new(1, -24, 0, 18),
+                -- On touch screens the slider gets a taller hit area.
+                Position = UDim2.fromOffset(12, isMobile and 24 or 31),
+                Size = UDim2.new(1, -24, 0, isMobile and 30 or 18),
                 BackgroundTransparency = 1,
                 Text = "",
                 AutoButtonColor = false,
             }, row)
 
             local function setValue(newValue, fire)
-                value = math.clamp(roundTo(tonumber(newValue) or min, step), min, max)
+                local candidate = finiteNumber(newValue)
+                if candidate == nil then
+                    candidate = value
+                end
+                value = math.clamp(roundTo(candidate, step) or candidate, min, max)
                 local alpha = (max == min) and 0 or (value - min) / (max - min)
                 valueLabel.Text = formatNumber(value, format)
                 fill.Size = UDim2.new(alpha, 0, 1, 0)
                 knob.Position = UDim2.new(alpha, 0, 0.5, 0)
-                if fire and type(callback) == "function" then
-                    pcall(callback, value)
+                if fire then
+                    fireCallback(callback, value)
                 end
             end
 
@@ -2043,16 +2168,18 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         safeTween(knob, ANIM.Fast, { Size = UDim2.fromOffset(2, 12) })
                     end
                 end
+                if input.UserInputState == Enum.UserInputState.Cancel and dragging then
+                    dragging = false
+                    safeTween(knob, ANIM.Fast, { Size = UDim2.fromOffset(2, 12) })
+                end
             end))
 
             setValue(value, false)
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
-            if fireOnInit and type(callback) == "function" then
-                task.defer(function()
-                    pcall(callback, value)
-                end)
+            if fireOnInit then
+                fireCallback(callback, value)
             end
 
             local handle = {
@@ -2309,7 +2436,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
                 local position = button.AbsolutePosition
                 local size = button.AbsoluteSize
-                local wanted = math.min(#items * 28 + 8, 184)
+                -- Touch screens get taller option rows (minimum hit target ~40px).
+                local optionHeight = isMobile and 40 or 26
+                local wanted = math.min(#items * (optionHeight + 2) + 8, isMobile and 240 or 184)
                 local screen = screenGui.AbsoluteSize
 
                 local x = math.clamp(
@@ -2342,7 +2471,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local function buildOption(option, index)
                 local optionButton = create("TextButton", {
                     Name = "Option_" .. tostring(index),
-                    Size = UDim2.new(1, 0, 0, 26),
+                    Size = UDim2.new(1, 0, 0, isMobile and 40 or 26),
                     BackgroundColor3 = theme.SurfaceAlt,
                     BackgroundTransparency = 1,
                     BorderSizePixel = 0,
@@ -2389,17 +2518,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                             selectedMap[option] = not selectedMap[option] or nil
                             updateLabel()
                             refreshOptions()
-                            if type(callback) == "function" then
-                                pcall(callback, copySelection())
-                            end
+                            fireCallback(callback, copySelection())
                         else
                             selected = option
                             updateLabel()
                             refreshOptions()
                             close()
-                            if type(callback) == "function" then
-                                pcall(callback, selected)
-                            end
+                            fireCallback(callback, selected)
                         end
                     end
                 end))
@@ -2444,8 +2569,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         selectedMap = normalizeSelection(value)
                         updateLabel()
                         refreshOptions()
-                        if not silent and type(callback) == "function" then
-                            pcall(callback, copySelection())
+                        if not silent then
+                            fireCallback(callback, copySelection())
                         end
                         return true
                     end
@@ -2457,8 +2582,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     selected = wanted
                     updateLabel()
                     refreshOptions()
-                    if not silent and type(callback) == "function" then
-                        pcall(callback, selected)
+                    if not silent then
+                        fireCallback(callback, selected)
                     end
                     return true
                 end,
@@ -2522,8 +2647,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     if isOpen then
                         close()
                     end
-                    if not silent and type(callback) == "function" then
-                        pcall(callback, multi and copySelection() or selected)
+                    if not silent then
+                        fireCallback(callback, multi and copySelection() or selected)
                     end
                 end,
                 Open = function()
@@ -2542,10 +2667,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local entry = addEntry(row, key, false, description)
             attachVisibility(handle, entry)
 
-            if fireOnInit and type(callback) == "function" then
-                task.defer(function()
-                    pcall(callback, multi and copySelection() or selected)
-                end)
+            if fireOnInit then
+                fireCallback(callback, multi and copySelection() or selected)
             end
 
             return handle
@@ -2554,6 +2677,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         function tab:AddInput(text, default, callback, description)
             local key = tostring(text)
             local current = tostring(default or "")
+            local committed = current
 
             local row = makeRow(46)
             makeRowTitle(row, key, 166)
@@ -2593,26 +2717,27 @@ function XELIB:MakeWindow(config: WindowConfig?)
             addConn(box.FocusLost:Connect(function(enterPressed)
                 current = box.Text
                 safeTween(boxStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.2 })
-                if type(callback) == "function" then
-                    pcall(callback, current, enterPressed)
+                -- Fire on Enter, or when the text changed and focus left.
+                if enterPressed or current ~= committed then
+                    committed = current
+                    fireCallback(callback, current, enterPressed)
                 end
             end))
 
             local function setText(newText, silent)
                 current = tostring(newText or "")
+                committed = current
                 box.Text = current
-                if not silent and type(callback) == "function" then
-                    pcall(callback, current, false)
+                if not silent then
+                    fireCallback(callback, current, false)
                 end
             end
 
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
-            if fireOnInit and type(callback) == "function" and current ~= "" then
-                task.defer(function()
-                    pcall(callback, current)
-                end)
+            if fireOnInit and current ~= "" then
+                fireCallback(callback, current)
             end
 
             local handle = {
@@ -2732,8 +2857,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         Transparency = 0.2,
                     })
 
-                    if newKey and type(callback) == "function" then
-                        pcall(callback, newKey)
+                    if newKey then
+                        fireCallback(callback, newKey)
                     end
                 end
 
@@ -2764,8 +2889,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
                 currentKey = newKey
                 label.Text = currentKey.Name
-                if not silent and type(callback) == "function" then
-                    pcall(callback, currentKey)
+                if not silent then
+                    fireCallback(callback, currentKey)
                 end
                 return true
             end
@@ -2773,10 +2898,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
-            if fireOnInit and type(callback) == "function" and currentKey ~= Enum.KeyCode.Unknown then
-                task.defer(function()
-                    pcall(callback, currentKey)
-                end)
+            if fireOnInit and currentKey ~= Enum.KeyCode.Unknown then
+                fireCallback(callback, currentKey)
             end
 
             local handle = {
@@ -2909,8 +3032,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 swatch.BackgroundColor3 = color
                 hexLabel.Text = colorToHex(color)
 
-                if fire and type(callback) == "function" then
-                    pcall(callback, color)
+                if fire then
+                    fireCallback(callback, color)
                 end
             end
 
@@ -3083,8 +3206,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
                 hue, saturation, value = color:ToHSV()
                 render(false)
-                if not silent and type(callback) == "function" then
-                    pcall(callback, color)
+                if not silent then
+                    fireCallback(callback, color)
                 end
                 return true
             end
@@ -3093,10 +3216,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
-            if fireOnInit and type(callback) == "function" then
-                task.defer(function()
-                    pcall(callback, defaultColor)
-                end)
+            if fireOnInit then
+                fireCallback(callback, defaultColor)
             end
 
             local handle = {
@@ -3229,6 +3350,24 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
         local entry
         local closed = false
+        -- Tweens are tracked per key. A new tween on the same key cancels the
+        -- old one, so an opening tween cannot overwrite a closing one.
+        local cardTweens = {}
+
+        local function anim(key, object, info, properties)
+            local old = cardTweens[key]
+            if old then
+                pcall(function()
+                    old:Cancel()
+                end)
+                cardTweens[key] = nil
+            end
+            local tween = safeTween(object, info, properties)
+            if tween then
+                cardTweens[key] = tween
+            end
+            return tween
+        end
 
         local function dismiss()
             if closed then
@@ -3247,13 +3386,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 return
             end
 
-            safeTween(card, ANIM.Fast, { BackgroundTransparency = 1 })
-            safeTween(cardScale, ANIM.Fast, { Scale = 0.96 })
-            safeTween(cardStroke, ANIM.Fast, { Transparency = 1 })
-            safeTween(accent, ANIM.Fast, { BackgroundTransparency = 1 })
-            safeTween(titleLabel, ANIM.Fast, { TextTransparency = 1 })
-            safeTween(messageLabel, ANIM.Fast, { TextTransparency = 1 })
-            safeTween(progress, ANIM.Fast, { BackgroundTransparency = 1 })
+            anim("card", card, ANIM.Fast, { BackgroundTransparency = 1 })
+            anim("scale", cardScale, ANIM.Fast, { Scale = 0.96 })
+            anim("stroke", cardStroke, ANIM.Fast, { Transparency = 1 })
+            anim("accent", accent, ANIM.Fast, { BackgroundTransparency = 1 })
+            anim("title", titleLabel, ANIM.Fast, { TextTransparency = 1 })
+            anim("message", messageLabel, ANIM.Fast, { TextTransparency = 1 })
+            anim("progressFade", progress, ANIM.Fast, { BackgroundTransparency = 1 })
+            anim("progressSize", progress, ANIM.Fast, { Size = UDim2.new(1, 0, 0, 2) })
             task.delay(0.25, function()
                 if card.Parent then
                     card:Destroy()
@@ -3266,14 +3406,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
         addConn(card.MouseButton1Click:Connect(dismiss))
 
-        safeTween(card, ANIM.Normal, { BackgroundTransparency = 0.04 })
-        safeTween(cardScale, ANIM.Normal, { Scale = 1 })
-        safeTween(cardStroke, ANIM.Normal, { Transparency = 0.15 })
-        safeTween(accent, ANIM.Normal, { BackgroundTransparency = 0 })
-        safeTween(titleLabel, ANIM.Normal, { TextTransparency = 0 })
-        safeTween(messageLabel, ANIM.Normal, { TextTransparency = 0 })
-        safeTween(progress, ANIM.Normal, { BackgroundTransparency = 0 })
-        safeTween(progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+        anim("card", card, ANIM.Normal, { BackgroundTransparency = 0.04 })
+        anim("scale", cardScale, ANIM.Normal, { Scale = 1 })
+        anim("stroke", cardStroke, ANIM.Normal, { Transparency = 0.15 })
+        anim("accent", accent, ANIM.Normal, { BackgroundTransparency = 0 })
+        anim("title", titleLabel, ANIM.Normal, { TextTransparency = 0 })
+        anim("message", messageLabel, ANIM.Normal, { TextTransparency = 0 })
+        anim("progressFade", progress, ANIM.Normal, { BackgroundTransparency = 0 })
+        anim("progressSize", progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
             Size = UDim2.new(0, 0, 0, 2),
         })
 
@@ -3417,7 +3557,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         introGuiRef = nil
 
         if type(closeCallback) == "function" then
-            pcall(closeCallback)
+            fireCallback(closeCallback)
         end
         singleton.Gui = nil
         if singleton.Toggle == toggleButton then
