@@ -13,33 +13,71 @@ export type Theme = {
     Muted: Color3,
     Danger: Color3,
     Success: Color3,
+    Warn: Color3,
 }
 
 -- Control handles accept both colon calls (handle:Set(value)) and dot calls
 -- (handle.Set(value)). Set(value, silent) skips the callback when silent = true.
 export type ControlHandle = {
-    Set: (self: any, value: any, silent: boolean?) -> any,
-    Get: (self: any) -> any,
+    Set: (self: ControlHandle, value: any, silent: boolean?) -> any,
+    Get: (self: ControlHandle) -> any,
     Row: Instance,
-    SetVisible: (self: any, visible: boolean) -> any,
-    Show: (self: any) -> any,
-    Hide: (self: any) -> any,
+    SetVisible: (self: ControlHandle, visible: boolean) -> ControlHandle,
+    Show: (self: ControlHandle) -> ControlHandle,
+    Hide: (self: ControlHandle) -> ControlHandle,
     Flag: string?,
+}
+
+export type ToggleHandle = ControlHandle & {
+    Set: (self: ToggleHandle, value: boolean, silent: boolean?) -> (),
+    Get: (self: ToggleHandle) -> boolean,
+}
+
+export type SliderHandle = ControlHandle & {
+    Set: (self: SliderHandle, value: number, silent: boolean?) -> (),
+    Get: (self: SliderHandle) -> number,
+}
+
+export type InputHandle = ControlHandle & {
+    Set: (self: InputHandle, value: string, silent: boolean?) -> (),
+    Get: (self: InputHandle) -> string,
 }
 
 -- AddDropdown.Get returns a string in single mode and a map
 -- ({ [string]: boolean }) in multi mode. GetSelected always returns a list.
 export type DropdownHandle = ControlHandle & {
-    Set: (self: any, value: (string | { string } | { [string]: boolean }), silent: boolean?) -> boolean,
-    Get: (self: any) -> (string | { [string]: boolean }),
-    IsSelected: (self: any, value: string) -> boolean,
-    GetSelected: (self: any) -> { string },
-    SetOptions: (self: any, list: { string }, silent: boolean?) -> (),
-    SetValues: (self: any, values: ({ string } | { [string]: boolean }), silent: boolean?) -> boolean,
-    Clear: (self: any, silent: boolean?) -> boolean,
-    Open: (self: any) -> (),
-    Close: (self: any) -> (),
+    Set: (self: DropdownHandle, value: (string | { string } | { [string]: boolean }), silent: boolean?) -> boolean,
+    Get: (self: DropdownHandle) -> (string | { [string]: boolean }),
+    IsSelected: (self: DropdownHandle, value: string) -> boolean,
+    GetSelected: (self: DropdownHandle) -> { string },
+    SetOptions: (self: DropdownHandle, list: { string }, silent: boolean?) -> (),
+    SetValues: (self: DropdownHandle, values: ({ string } | { [string]: boolean }), silent: boolean?) -> boolean,
+    Clear: (self: DropdownHandle, silent: boolean?) -> boolean,
+    SelectAll: (self: DropdownHandle, silent: boolean?) -> boolean,
+    RefreshPlayers: (self: DropdownHandle, silent: boolean?) -> (),
+    Open: (self: DropdownHandle) -> (),
+    Close: (self: DropdownHandle) -> (),
     Multi: boolean,
+}
+
+-- Keybind keys may be keyboard keys (Enum.KeyCode) or mouse buttons
+-- (Enum.UserInputType.MouseButton1 / 2 / 3). Use Enum.KeyCode.Unknown for None.
+export type KeybindHandle = ControlHandle & {
+    Set: (self: KeybindHandle, value: (EnumItem | string | nil), silent: boolean?) -> boolean,
+    Get: (self: KeybindHandle) -> EnumItem,
+    SetMode: (self: KeybindHandle, mode: string) -> string,
+    GetMode: (self: KeybindHandle) -> string,
+    GetActive: (self: KeybindHandle) -> boolean,
+    IsActive: (self: KeybindHandle) -> boolean,
+}
+
+-- Color picker handles carry a Color3 and a transparency from 0 to 1.
+-- The callback receives (color, transparency).
+export type ColorPickerHandle = ControlHandle & {
+    Set: (self: ColorPickerHandle, value: (Color3 | string), silent: boolean?) -> boolean,
+    Get: (self: ColorPickerHandle) -> Color3,
+    GetTransparency: (self: ColorPickerHandle) -> number,
+    SetTransparency: (self: ColorPickerHandle, value: number, silent: boolean?) -> boolean,
 }
 
 -- Handles from AddSection, AddDivider, AddLabel, AddParagraph and AddButton.
@@ -47,9 +85,9 @@ export type DropdownHandle = ControlHandle & {
 -- the handle forwards to that instance (for example handle.Text = "...").
 export type ElementHandle = {
     Instance: Instance,
-    SetVisible: (self: any, visible: boolean) -> any,
-    Show: (self: any) -> any,
-    Hide: (self: any) -> any,
+    SetVisible: (self: ElementHandle, visible: boolean) -> any,
+    Show: (self: ElementHandle) -> any,
+    Hide: (self: ElementHandle) -> any,
 }
 
 export type ToggleStateLabels = string | { On: string?, Off: string? }
@@ -68,12 +106,12 @@ export type Tab = {
     AddLabel: (self: any, text: string, richText: boolean?, copyable: boolean?) -> ElementHandle,
     AddParagraph: (self: any, text: string, content: string?, richText: boolean?) -> ElementHandle,
     AddButton: (self: any, text: string, callback: (() -> ())?, description: string?, style: string?) -> ElementHandle,
-    AddToggle: (self: any, text: string, default: boolean?, callback: ((boolean) -> ())?, description: string?, stateLabels: ToggleStateLabels?, flag: string?) -> ControlHandle,
-    AddSlider: (self: any, text: string, min: number?, max: number?, default: number?, callback: ((number) -> ())?, description: string?, step: number?, format: ValueFormat?, flag: string?) -> ControlHandle,
+    AddToggle: (self: any, text: string, default: boolean?, callback: ((boolean) -> ())?, description: string?, stateLabels: ToggleStateLabels?, flag: string?) -> ToggleHandle,
+    AddSlider: (self: any, text: string, min: number?, max: number?, default: number?, callback: ((number) -> ())?, description: string?, step: number?, format: ValueFormat?, flag: string?) -> SliderHandle,
     AddDropdown: (self: any, text: string, options: { string }, callback: ((any) -> ())?, description: string?, multiSelect: (boolean | { Multi: boolean })?, flag: string?) -> DropdownHandle,
-    AddInput: (self: any, text: string, default: string?, callback: ((string, boolean?) -> ())?, description: string?, flag: string?) -> ControlHandle,
-    AddKeybind: (self: any, text: string, defaultKey: (EnumItem | string)?, callback: ((EnumItem, boolean?) -> ())?, description: string?, mode: string?, flag: string?) -> ControlHandle,
-    AddColorPicker: (self: any, text: string, defaultColor: Color3?, callback: ((Color3) -> ())?, description: string?, flag: string?) -> ControlHandle,
+    AddInput: (self: any, text: string, default: string?, callback: ((string, boolean?) -> ())?, description: string?, flag: string?) -> InputHandle,
+    AddKeybind: (self: any, text: string, defaultKey: (EnumItem | string)?, callback: ((EnumItem, boolean?) -> ())?, description: string?, mode: string?, flag: string?) -> KeybindHandle,
+    AddColorPicker: (self: any, text: string, defaultColor: Color3?, callback: ((Color3, number) -> ())?, description: string?, flag: string?) -> ColorPickerHandle,
     AddDependencyBox: (self: any) -> any,
     AddColumns: (self: any) -> (any, any),
 }
@@ -105,12 +143,26 @@ export type WindowConfig = {
     CloseCallback: (() -> ())?,
     Environment: { [string]: any }?,
     Config: string?,
+    Autoload: (boolean | string)?,
+    Scale: number?,
     Watermark: (boolean | string)?,
     KeybindList: boolean?,
 }
 
 local XELIB = {}
 XELIB.__index = XELIB
+
+-- One table of ZIndex layers. Popovers sit above HUDs and notifications,
+-- and tooltips sit above everything. Children add small offsets to a layer.
+local LAYERS = {
+    Window = 1,
+    HUD = 2000,
+    Notification = 4000,
+    Popover = 6000,
+    Shader = 8000,
+    Tooltip = 9000,
+}
+XELIB.Layers = LAYERS
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -176,6 +228,7 @@ local DEFAULT_THEME: Theme = {
     Muted = Color3.fromRGB(138, 143, 155),
     Danger = Color3.fromRGB(237, 96, 96),
     Success = Color3.fromRGB(84, 201, 145),
+    Warn = Color3.fromRGB(240, 190, 80),
 }
 
 -- Built-in theme presets. Apply them with Window:SetTheme("Midnight").
@@ -191,6 +244,7 @@ local THEME_PRESETS = {
         Muted = Color3.fromRGB(138, 143, 155),
         Danger = Color3.fromRGB(237, 96, 96),
         Success = Color3.fromRGB(84, 201, 145),
+        Warn = Color3.fromRGB(240, 190, 80),
     },
     Midnight = {
         Window = Color3.fromRGB(10, 13, 22),
@@ -203,6 +257,7 @@ local THEME_PRESETS = {
         Muted = Color3.fromRGB(128, 140, 166),
         Danger = Color3.fromRGB(240, 98, 98),
         Success = Color3.fromRGB(80, 200, 150),
+        Warn = Color3.fromRGB(245, 200, 100),
     },
     Catppuccin = {
         Window = Color3.fromRGB(30, 30, 46),
@@ -215,6 +270,46 @@ local THEME_PRESETS = {
         Muted = Color3.fromRGB(166, 173, 200),
         Danger = Color3.fromRGB(243, 139, 168),
         Success = Color3.fromRGB(166, 227, 161),
+        Warn = Color3.fromRGB(249, 226, 175),
+    },
+    RosePine = {
+        Window = Color3.fromRGB(25, 23, 36),
+        Sidebar = Color3.fromRGB(31, 29, 46),
+        Surface = Color3.fromRGB(38, 35, 58),
+        SurfaceAlt = Color3.fromRGB(64, 61, 82),
+        Stroke = Color3.fromRGB(110, 106, 134),
+        Accent = Color3.fromRGB(196, 167, 231),
+        Text = Color3.fromRGB(224, 222, 244),
+        Muted = Color3.fromRGB(144, 140, 170),
+        Danger = Color3.fromRGB(235, 111, 146),
+        Success = Color3.fromRGB(49, 116, 143),
+        Warn = Color3.fromRGB(246, 193, 119),
+    },
+    Nord = {
+        Window = Color3.fromRGB(46, 52, 64),
+        Sidebar = Color3.fromRGB(36, 41, 51),
+        Surface = Color3.fromRGB(59, 66, 82),
+        SurfaceAlt = Color3.fromRGB(67, 76, 94),
+        Stroke = Color3.fromRGB(76, 86, 106),
+        Accent = Color3.fromRGB(136, 192, 208),
+        Text = Color3.fromRGB(236, 239, 244),
+        Muted = Color3.fromRGB(180, 190, 208),
+        Danger = Color3.fromRGB(191, 97, 106),
+        Success = Color3.fromRGB(163, 190, 140),
+        Warn = Color3.fromRGB(235, 203, 139),
+    },
+    Amoled = {
+        Window = Color3.fromRGB(0, 0, 0),
+        Sidebar = Color3.fromRGB(0, 0, 0),
+        Surface = Color3.fromRGB(10, 10, 12),
+        SurfaceAlt = Color3.fromRGB(22, 22, 26),
+        Stroke = Color3.fromRGB(45, 45, 52),
+        Accent = Color3.fromRGB(124, 96, 255),
+        Text = Color3.fromRGB(240, 240, 245),
+        Muted = Color3.fromRGB(140, 140, 150),
+        Danger = Color3.fromRGB(237, 96, 96),
+        Success = Color3.fromRGB(84, 201, 145),
+        Warn = Color3.fromRGB(240, 190, 80),
     },
 }
 
@@ -295,7 +390,7 @@ local function shiftColor(color, amount)
 end
 
 
--- module: environment
+-- module: core/environment.lua
 -- Executor globals this library looks up: getgenv, gethui, protectgui,
 -- protect_gui and syn (with syn.protect_gui). getfenv is not touched.
 -- Lookup order: the direct global, then the getgenv() table, then _G.
@@ -335,6 +430,9 @@ local DIRECT_GLOBAL_GETTERS = {
     end,
     setclipboard = function()
         return setclipboard
+    end,
+    getclipboard = function()
+        return getclipboard
     end,
 }
 
@@ -445,6 +543,14 @@ end
 function Environment.SetClipboard(text)
     local ok = callExecutor("setclipboard", tostring(text))
     return ok
+end
+
+function Environment.ReadClipboard()
+    local ok, result = callExecutor("getclipboard")
+    if ok and type(result) == "string" then
+        return result
+    end
+    return nil
 end
 
 function Environment.ProtectGui(gui)
@@ -678,8 +784,33 @@ local function hexToColor(text)
     return Color3.fromRGB(r, g, b)
 end
 
+-- Parses #RRGGBB or #RRGGBBAA. Returns the color and a transparency from
+-- 0 (opaque) to 1 (clear), or nil for bad input.
+local function parseHexColor(text)
+    if type(text) ~= "string" then
+        return nil, nil
+    end
+    local trimmed = text:match("^%s*(.-)%s*$"):gsub("^#", "")
+    if #trimmed == 8 then
+        local color = hexToColor(trimmed:sub(1, 6))
+        if not color then
+            return nil, nil
+        end
+        local alpha = tonumber(trimmed:sub(7, 8), 16)
+        if not alpha then
+            return nil, nil
+        end
+        return color, 1 - alpha / 255
+    end
+    local color = hexToColor(trimmed)
+    if not color then
+        return nil, nil
+    end
+    return color, 0
+end
 
--- module: json
+
+-- module: core/json.lua
 -- Small JSON encoder and decoder for config files.
 local function jsonEscape(text)
     text = tostring(text)
@@ -936,7 +1067,7 @@ local function decodeJSON(text)
 end
 
 
--- module: helpers
+-- module: core/helpers.lua
 local function pointInRect(position, size, point)
     return point.X >= position.X and point.X <= position.X + size.X
         and point.Y >= position.Y and point.Y <= position.Y + size.Y
@@ -1079,7 +1210,59 @@ local function normalizeKeybindMode(mode)
     return "Toggle"
 end
 
-local function makeDraggable(frame, handle, gui, connections)
+-- Keybind keys can be keyboard keys (Enum.KeyCode) or mouse buttons
+-- (Enum.UserInputType.MouseButton1 / 2 / 3).
+-- nil, "" or "None" means unbound (Enum.KeyCode.Unknown).
+local function resolveKeybindKey(value)
+    if value == nil then
+        return Enum.KeyCode.Unknown
+    end
+    if typeof(value) == "EnumItem" then
+        if value.EnumType == Enum.KeyCode
+            or value.EnumType == Enum.UserInputType then
+            return value
+        end
+        return Enum.KeyCode.Unknown
+    end
+    if type(value) == "string" then
+        if value == "" or value:lower() == "none" then
+            return Enum.KeyCode.Unknown
+        end
+        local ok, key = pcall(function()
+            return Enum.KeyCode[value]
+        end)
+        if ok and typeof(key) == "EnumItem" then
+            return key
+        end
+        local okMouse, mouse = pcall(function()
+            return Enum.UserInputType[value]
+        end)
+        if okMouse and typeof(mouse) == "EnumItem" then
+            return mouse
+        end
+    end
+    return Enum.KeyCode.Unknown
+end
+
+local function keybindKeyName(key)
+    if typeof(key) ~= "EnumItem" or key == Enum.KeyCode.Unknown then
+        return "None"
+    end
+    return key.Name
+end
+
+local function inputMatchesKey(input, key)
+    if typeof(key) ~= "EnumItem" or key == Enum.KeyCode.Unknown then
+        return false
+    end
+    if key.EnumType == Enum.KeyCode then
+        return input.UserInputType == Enum.UserInputType.Keyboard
+            and input.KeyCode == key
+    end
+    return input.UserInputType == key
+end
+
+local function makeDraggable(frame, handle, gui, connections, controller, onStop)
     if not frame or not handle then
         return
     end
@@ -1090,6 +1273,9 @@ local function makeDraggable(frame, handle, gui, connections)
     local moveConnection = nil
 
     local function stopDragging()
+        if not dragging then
+            return
+        end
         dragging = false
         if moveConnection then
             pcall(function()
@@ -1097,6 +1283,28 @@ local function makeDraggable(frame, handle, gui, connections)
             end)
             moveConnection = nil
         end
+        if onStop then
+            pcall(onStop)
+        end
+    end
+
+    local function move(changed)
+        if not dragging then
+            return
+        end
+        local guiSize = gui.AbsoluteSize
+        if guiSize.X <= 0 or guiSize.Y <= 0 then
+            return
+        end
+
+        local delta = changed.Position - startMouse
+        local limitX = math.max(0, guiSize.X - frame.AbsoluteSize.X)
+        local limitY = math.max(0, guiSize.Y - frame.AbsoluteSize.Y)
+
+        frame.Position = UDim2.fromOffset(
+            math.clamp(startPosition.X.Offset + delta.X, 0, limitX),
+            math.clamp(startPosition.Y.Offset + delta.Y, 0, limitY)
+        )
     end
 
     local press = handle.InputBegan:Connect(function(input)
@@ -1108,51 +1316,47 @@ local function makeDraggable(frame, handle, gui, connections)
         stopDragging()
 
         local absolute = frame.AbsolutePosition
+        -- Switch to a top-left anchor so the position and clamp math are
+        -- simple and the saved position is always the top-left corner.
+        frame.AnchorPoint = Vector2.new(0, 0)
         frame.Position = UDim2.fromOffset(absolute.X, absolute.Y)
         dragging = true
         startMouse = input.Position
         startPosition = frame.Position
 
-        -- The move connection lives only as long as the drag. It is not
-        -- added to `connections`, so dead handles do not pile up there.
-        moveConnection = UserInputService.InputChanged:Connect(function(changed)
-            if not dragging then
-                return
-            end
-            if changed.UserInputState == Enum.UserInputState.Cancel then
-                stopDragging()
-                return
-            end
-            if changed.UserInputType ~= Enum.UserInputType.MouseMovement
-                and changed.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-
-            local guiSize = gui.AbsoluteSize
-            if guiSize.X <= 0 or guiSize.Y <= 0 then
-                return
-            end
-
-            local delta = changed.Position - startMouse
-            local limitX = math.max(0, guiSize.X - frame.AbsoluteSize.X)
-            local limitY = math.max(0, guiSize.Y - frame.AbsoluteSize.Y)
-
-            frame.Position = UDim2.fromOffset(
-                math.clamp(startPosition.X.Offset + delta.X, 0, limitX),
-                math.clamp(startPosition.Y.Offset + delta.Y, 0, limitY)
-            )
-        end)
-    end)
-
-    local release = UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            stopDragging()
+        if controller then
+            -- One shared InputChanged listener for the whole window.
+            controller.begin(handle, move, stopDragging)
+        else
+            -- Standalone fallback when no window controller is given.
+            moveConnection = UserInputService.InputChanged:Connect(function(changed)
+                if changed.UserInputState == Enum.UserInputState.Cancel then
+                    stopDragging()
+                    return
+                end
+                if changed.UserInputType ~= Enum.UserInputType.MouseMovement
+                    and changed.UserInputType ~= Enum.UserInputType.Touch then
+                    return
+                end
+                move(changed)
+            end)
         end
     end)
 
+    local release = nil
+    if not controller then
+        release = UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                stopDragging()
+            end
+        end)
+    end
+
     table.insert(connections, press)
-    table.insert(connections, release)
+    if release then
+        table.insert(connections, release)
+    end
     table.insert(connections, frame.AncestryChanged:Connect(function(_, parent)
         if not parent then
             stopDragging()
@@ -1164,7 +1368,7 @@ local function makeDraggable(frame, handle, gui, connections)
 end
 
 
--- module: window
+-- module: core/window.lua
 function XELIB:MakeWindow(config: WindowConfig?)
     config = config or {}
     local env = resolveEnvironment(config.Environment)
@@ -1264,14 +1468,101 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local flags = {}
     local changeListeners = {}
     local keybindList = {}
+    local unloadHooks = {}
+    local hudPositions = {}
     local refreshKeybindHud = function() end
+    local currentScale = 1
+    local hudFrames = {}
     Window.Flags = flags
 
+    local function saveHudPosition(key, frame)
+        if not frame then
+            return
+        end
+        hudPositions[key] = {
+            x = math.floor(frame.Position.X.Offset),
+            y = math.floor(frame.Position.Y.Offset),
+        }
+    end
+
+    local function placeHud(key, frame)
+        if not frame then
+            return
+        end
+        hudFrames[key] = frame
+        local pos = hudPositions[key]
+        if type(pos) == "table"
+            and finiteNumber(pos.x) ~= nil
+            and finiteNumber(pos.y) ~= nil then
+            frame.AnchorPoint = Vector2.new(0, 0)
+            frame.Position = UDim2.fromOffset(pos.x, pos.y)
+        end
+    end
+
+    -- One drag controller for the whole window. Sliders, color pickers,
+    -- resizing, dragging the window and dragging HUDs all use one
+    -- InputChanged and one InputEnded connection instead of one each.
+    local dragController = { active = nil }
+    local function endActiveDrag()
+        local active = dragController.active
+        if not active then
+            return
+        end
+        dragController.active = nil
+        if active.stop then
+            pcall(active.stop)
+        end
+    end
+    local function beginDrag(owner, move, stop)
+        if dragController.active then
+            endActiveDrag()
+        end
+        dragController.active = { owner = owner, move = move, stop = stop }
+    end
+    local function dragHandle()
+        return {
+            begin = beginDrag,
+            isActive = function(owner)
+                return dragController.active ~= nil
+                    and dragController.active.owner == owner
+            end,
+        }
+    end
+
     local function stopAllDrags()
+        endActiveDrag()
         for _, stop in ipairs(dragStops) do
             pcall(stop)
         end
     end
+
+    -- Stops a drag when the button is released, the input is cancelled,
+    -- or the pointer leaves the window (focus loss calls stopAllDrags).
+    table.insert(Window._connections, UserInputService.InputChanged:Connect(function(input)
+        local active = dragController.active
+        if not active then
+            return
+        end
+        if input.UserInputState == Enum.UserInputState.Cancel then
+            endActiveDrag()
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            if active.move then
+                pcall(active.move, input)
+            end
+        end
+    end))
+    table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
+        if not dragController.active then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            endActiveDrag()
+        end
+    end))
 
     local function copyToClipboard(text)
         if type(env.SetClipboard) ~= "function" then
@@ -1286,6 +1577,53 @@ function XELIB:MakeWindow(config: WindowConfig?)
         for _, listener in ipairs(changeListeners) do
             pcall(listener, handle)
         end
+    end
+
+    -- Snapshot of a control's starting value. ResetToDefaults uses it.
+    local function initialValueFor(kind, handle)
+        local ok, value = pcall(function()
+            if kind == "toggle" then
+                return handle.Get() == true
+            elseif kind == "slider" then
+                return finiteNumber(handle.Get()) or 0
+            elseif kind == "input" then
+                return tostring(handle.Get() or "")
+            elseif kind == "dropdown" then
+                if handle.Multi then
+                    local list = {}
+                    if type(handle.GetSelected) == "function" then
+                        for _, option in ipairs(handle.GetSelected()) do
+                            table.insert(list, tostring(option))
+                        end
+                    end
+                    return list
+                end
+                return tostring(handle.Get() or "")
+            elseif kind == "keybind" then
+                local key = handle.Get()
+                local mode = "Toggle"
+                if type(handle.GetMode) == "function" then
+                    mode = handle.GetMode()
+                end
+                return {
+                    key = typeof(key) == "EnumItem" and key.Name or "Unknown",
+                    mode = mode,
+                }
+            elseif kind == "color" then
+                local color = handle.Get()
+                local alpha = 1
+                if type(handle.GetTransparency) == "function" then
+                    alpha = 1 - handle.GetTransparency()
+                end
+                return { r = color.R, g = color.G, b = color.B, a = alpha }
+            end
+            return nil
+        end)
+        if not ok then
+            return nil
+        end
+        -- Preserve false and 0 defaults. `ok and value or nil` would drop them.
+        return value
     end
 
     local function registerFlag(flag, kind, handle, scope)
@@ -1308,7 +1646,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     .. tostring(scope or "?") .. "'; saved as '" .. key .. "'"
             )
         end
-        flags[key] = { kind = kind, handle = handle }
+        local entry = { kind = kind, handle = handle }
+        entry.initial = initialValueFor(kind, handle)
+        flags[key] = entry
         handle.Flag = key
         return handle
     end
@@ -1426,7 +1766,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             BackgroundColor3 = theme.SurfaceAlt,
             BorderSizePixel = 0,
             Visible = false,
-            ZIndex = 9000,
+            ZIndex = LAYERS.Tooltip,
             BackgroundTransparency = 1,
         }, screenGui)
         table.insert(ownedInstances, tooltip)
@@ -1444,7 +1784,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             TextYAlignment = Enum.TextYAlignment.Top,
             TextColor3 = theme.Text,
             TextTransparency = 1,
-            ZIndex = 9001,
+            ZIndex = LAYERS.Tooltip + 1,
         }, tooltip)
         bindTheme(function(active)
             tooltip.BackgroundColor3 = active.SurfaceAlt
@@ -1813,57 +2153,42 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 and input.UserInputType ~= Enum.UserInputType.Touch then
                 return
             end
+            -- The shared drag controller stops the header drag and any
+            -- other gesture while the window is being resized.
+            beginDrag(resizeHandle, function(changed) 
+                if not resizing then
+                    return
+                end
+                local delta = changed.Position - startMouse
+                local newWidth, newHeight = clampWindowSize(
+                    startSize.X + delta.X,
+                    startSize.Y + delta.Y
+                )
+                local changeX = newWidth - startSize.X
+                local changeY = newHeight - startSize.Y
+
+                -- Keep the window on screen. Use absolute position so
+                -- resizing and dragging share the same origin.
+                local screen = screenGui.AbsoluteSize
+                local targetX = startAbs.X - changeX * 0.5
+                local targetY = startAbs.Y - changeY * 0.5
+                if screen.X > 0 then
+                    targetX = math.clamp(targetX, 0, math.max(0, screen.X - newWidth))
+                end
+                if screen.Y > 0 then
+                    targetY = math.clamp(targetY, 0, math.max(0, screen.Y - newHeight))
+                end
+
+                main.Size = UDim2.fromOffset(newWidth, newHeight)
+                main.Position = UDim2.fromOffset(targetX, targetY)
+                windowSize = UDim2.fromOffset(newWidth, newHeight)
+                innerWidth = math.max(160, math.floor(newWidth) - SIDEBAR_WIDTH - 58)
+                task.defer(notifyResize)
+            end, stopResize)
             resizing = true
             startMouse = input.Position
             startSize = main.AbsoluteSize
             startAbs = main.AbsolutePosition
-        end))
-
-        table.insert(Window._connections, UserInputService.InputChanged:Connect(function(input)
-            if not resizing then
-                return
-            end
-            if input.UserInputState == Enum.UserInputState.Cancel then
-                stopResize()
-                return
-            end
-            if input.UserInputType ~= Enum.UserInputType.MouseMovement
-                and input.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-
-            local delta = input.Position - startMouse
-            local newWidth, newHeight = clampWindowSize(
-                startSize.X + delta.X,
-                startSize.Y + delta.Y
-            )
-            local changeX = newWidth - startSize.X
-            local changeY = newHeight - startSize.Y
-
-            -- Keep the window on screen. Use absolute position so resizing
-            -- and dragging share the same origin.
-            local screen = screenGui.AbsoluteSize
-            local targetX = startAbs.X - changeX * 0.5
-            local targetY = startAbs.Y - changeY * 0.5
-            if screen.X > 0 then
-                targetX = math.clamp(targetX, 0, math.max(0, screen.X - newWidth))
-            end
-            if screen.Y > 0 then
-                targetY = math.clamp(targetY, 0, math.max(0, screen.Y - newHeight))
-            end
-
-            main.Size = UDim2.fromOffset(newWidth, newHeight)
-            main.Position = UDim2.fromOffset(targetX, targetY)
-            windowSize = UDim2.fromOffset(newWidth, newHeight)
-            innerWidth = math.max(160, math.floor(newWidth) - SIDEBAR_WIDTH - 58)
-            task.defer(notifyResize)
-        end))
-
-        table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then
-                stopResize()
-            end
         end))
     end
 
@@ -2123,7 +2448,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local pageTitle = create("TextLabel", {
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(18, 20),
-        Size = UDim2.new(1, -200, 0, 18),
+        Size = UDim2.new(1, -242, 0, 18),
         Font = FONT_BOLD,
         Text = "",
         TextSize = 14,
@@ -2134,7 +2459,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local pageDescription = create("TextLabel", {
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(18, 38),
-        Size = UDim2.new(1, -200, 0, 14),
+        Size = UDim2.new(1, -242, 0, 14),
         Font = FONT_REGULAR,
         Text = "",
         TextSize = 11,
@@ -2145,7 +2470,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
     local searchFrame = create("Frame", {
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -16, 0, 16),
+        Position = UDim2.new(1, -66, 0, 16),
         Size = UDim2.fromOffset(150, 26),
         BackgroundColor3 = theme.Surface,
         BorderSizePixel = 0,
@@ -2170,6 +2495,25 @@ function XELIB:MakeWindow(config: WindowConfig?)
         ZIndex = 3,
     }, searchFrame)
 
+    -- "All" toggles searching in every tab, not only the active tab.
+    local searchAll = false
+    local searchAllButton = create("TextButton", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -58, 0, 16),
+        Size = UDim2.fromOffset(42, 26),
+        BackgroundColor3 = theme.Surface,
+        BorderSizePixel = 0,
+        Font = FONT_MEDIUM,
+        Text = "All",
+        TextSize = 10,
+        TextColor3 = theme.Muted,
+        AutoButtonColor = false,
+        ZIndex = 2,
+    }, content)
+    addCorner(searchAllButton, 6)
+    local searchAllStroke = addStroke(searchAllButton, theme.Stroke, 1, 0.25)
+    local refreshSearch = function() end
+
     local pageDivider = create("Frame", {
         Position = UDim2.fromOffset(0, PAGE_HEADER_HEIGHT - 1),
         Size = UDim2.new(1, 0, 0, 1),
@@ -2184,6 +2528,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
         searchFrame.BackgroundColor3 = active.Surface
         searchBox.TextColor3 = active.Text
         searchBox.PlaceholderColor3 = active.Muted
+        searchAllButton.BackgroundColor3 = active.Surface
+        searchAllButton.TextColor3 = searchAll and active.Accent or active.Muted
+        searchAllStroke.Color = searchAll and active.Accent or active.Stroke
+        searchAllStroke.Transparency = searchAll and 0 or 0.25
         pageDivider.BackgroundColor3 = active.Stroke
         -- Keep the focused stroke in theme sync instead of waiting for blur.
         if searchFocused then
@@ -2248,7 +2596,32 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 tab.emptyLabel.Text = "No results for \"" .. rawQuery .. "\""
             end
         end
+        return visibleCount
     end
+
+    -- Applies the filter to the active tab. With "All" on, every tab is
+    -- filtered and each tab button shows a result badge.
+    refreshSearch = function()
+        local query = searchBox.Text
+        for id, tab in pairs(tabs) do
+            local matches
+            if searchAll or id == activeTabId then
+                matches = applyFilter(tab, query)
+            else
+                matches = applyFilter(tab, "")
+            end
+            if type(tab.setBadge) == "function" then
+                tab.setBadge(searchAll and query ~= "" and matches or nil)
+            end
+        end
+    end
+
+    addConn(searchAllButton.MouseButton1Click:Connect(function()
+        searchAll = not searchAll
+        refreshSearch()
+        -- Re-apply theme colors for the new toggle state.
+        refreshTheme()
+    end))
 
     local function activateTab(id)
         local tab = tabs[id]
@@ -2271,7 +2644,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             tab.description ~= "" and 12 or 20
         )
 
-        applyFilter(tab, searchBox.Text)
+        refreshSearch()
 
         tab.page.Position = UDim2.fromOffset(0, 6)
         safeTween(tab.page, ANIM.Normal, { Position = UDim2.fromOffset(0, 0) })
@@ -2332,6 +2705,30 @@ function XELIB:MakeWindow(config: WindowConfig?)
             ZIndex = 4,
         }, button)
 
+        -- Result count badge shown on this tab during a search across tabs.
+        local badge = create("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -8, 0.5, 0),
+            Size = UDim2.fromOffset(18, 16),
+            BackgroundColor3 = theme.Accent,
+            BorderSizePixel = 0,
+            Font = FONT_MEDIUM,
+            Text = "",
+            TextSize = 9,
+            TextColor3 = Color3.new(1, 1, 1),
+            Visible = false,
+            ZIndex = 5,
+        }, button)
+        addCorner(badge, 8)
+        local function setBadge(count)
+            if count and count > 0 then
+                badge.Text = tostring(count)
+                badge.Visible = true
+            else
+                badge.Visible = false
+            end
+        end
+
         local isActive = false
         local tabHovered = false
 
@@ -2347,6 +2744,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             button.BackgroundColor3 = active.SurfaceAlt
             buttonStroke.Color = active.Stroke
             indicator.BackgroundColor3 = active.Accent
+            badge.BackgroundColor3 = active.Accent
             -- Keep an inactive but hovered tab readable after SetTheme.
             label.TextColor3 = (isActive or tabHovered) and active.Text or active.Muted
         end)
@@ -2426,6 +2824,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             entries = {},
             emptyLabel = emptyLabel,
             setActive = setActive,
+            setBadge = setBadge,
         }
         tabs[id] = tab
 
@@ -2448,7 +2847,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             }
             table.insert(tab.entries, entry)
             if searchBox.Text ~= "" then
-                applyFilter(tab, searchBox.Text)
+                refreshSearch()
             end
             return entry
         end
@@ -2457,14 +2856,25 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if not entry.frame or not entry.frame.Parent then
                 return
             end
-            applyFilter(tab, searchBox.Text)
+            local usesQuery = searchAll or tabs[activeTabId] == tab
+            -- Keep the tab badge in sync when a dependency box or search
+            -- changes which rows are visible.
+            local count = applyFilter(tab, usesQuery and searchBox.Text or "")
+            if searchAll and type(tab.setBadge) == "function" then
+                tab.setBadge(searchBox.Text ~= "" and count or nil)
+            end
         end
 
         -- Adds SetVisible / Show / Hide to a handle table. Works with both
         -- handle:SetVisible(false) and handle.SetVisible(false).
         local function attachVisibility(handle, entry)
             local function setVisible(a, b)
-                local visible = (a == handle) and b or a
+                local visible
+                if a == handle then
+                    visible = b
+                else
+                    visible = a
+                end
                 entry.hidden = visible == false
                 refreshEntryVisibility(entry)
                 return handle
@@ -2505,33 +2915,35 @@ function XELIB:MakeWindow(config: WindowConfig?)
             })
         end
 
-        local activeContainer = page
+        -- Every builder takes the target container as its first argument.
+        -- Columns pass their own frame, so no shared upvalue is changed.
+        local builders = {}
         local orderCounters = setmetatable({}, { __mode = "k" })
 
-        local function nextOrder()
-            local count = (orderCounters[activeContainer] or 0) + 1
-            orderCounters[activeContainer] = count
+        local function nextOrder(container)
+            local count = (orderCounters[container] or 0) + 1
+            orderCounters[container] = count
             return count
         end
 
-        local function containerWidth()
-            local width = activeContainer.AbsoluteSize.X
+        local function containerWidth(container)
+            local width = container.AbsoluteSize.X
             if width and width > 0 then
                 return width
             end
-            if activeContainer == page then
+            if container == page then
                 return math.max(120, innerWidth - 24)
             end
             return math.max(100, innerWidth * 0.5 - 24)
         end
 
-        local function makeRow(height, className)
+        local function makeRow(container, height, className)
             local row = create(className or "Frame", {
                 Size = UDim2.new(1, 0, 0, height),
                 BackgroundColor3 = theme.Surface,
                 BorderSizePixel = 0,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
             addCorner(row, 8)
             local rowStroke = addStroke(row, theme.Stroke, 1, 0.25)
 
@@ -2590,12 +3002,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
             bindTheme(apply)
         end
 
-        function tab:AddSection(text)
+-- module: controls/tab.lua
+        local function addSection(container, text)
             local frame = create("Frame", {
                 Size = UDim2.new(1, 0, 0, 26),
                 BackgroundTransparency = 1,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
 
             local line = create("Frame", {
                 Position = UDim2.fromOffset(0, 24),
@@ -2625,14 +3038,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return wrapInstance(frame, entry)
         end
 
-        function tab:AddDivider()
+        local function addDivider(container)
             local frame = create("Frame", {
                 Size = UDim2.new(1, 0, 0, 1),
                 BackgroundColor3 = theme.Stroke,
                 BackgroundTransparency = 0.55,
                 BorderSizePixel = 0,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
             bindTheme(function(active)
                 frame.BackgroundColor3 = active.Stroke
             end)
@@ -2677,7 +3090,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return button
         end
 
-        function tab:AddLabel(text, richText, copyable)
+        local function addLabel(container, text, richText, copyable)
             local hasCopy = copyable == true and type(env.SetClipboard) == "function"
             local displayText = tostring(text)
             local label = create("TextLabel", {
@@ -2689,8 +3102,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 TextSize = 13,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextColor3 = theme.Text,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
             bindTheme(function(active)
                 label.TextColor3 = active.Text
             end)
@@ -2703,14 +3116,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return wrapInstance(label, entry)
         end
 
-        function tab:AddParagraph(text, content, richText)
+        local function addParagraph(container, text, content, richText)
             local body = tostring(content or "")
             local hasCopy = type(env.SetClipboard) == "function"
-            local availableWidth = math.max(120, containerWidth() - (hasCopy and 118 or 82))
+            local availableWidth = math.max(120, containerWidth(container) - (hasCopy and 118 or 82))
             local bounds = measureText(body, FONT_REGULAR, 11, availableWidth)
             local height = 34 + bounds.Y + 14
 
-            local row = makeRow(height)
+            local row = makeRow(container, height)
 
             local titleLabel = create("TextLabel", {
                 BackgroundTransparency = 1,
@@ -2749,7 +3162,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end
 
             local function updateParagraphWidth()
-                local width = math.max(120, containerWidth() - (hasCopy and 118 or 82))
+                local width = math.max(120, containerWidth(container) - (hasCopy and 118 or 82))
                 local newBounds = measureText(body, FONT_REGULAR, 11, width)
                 row.Size = UDim2.new(1, 0, 0, 34 + newBounds.Y + 14)
                 bodyLabel.Size = UDim2.new(1, -24, 0, newBounds.Y + 2)
@@ -2760,7 +3173,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return wrapInstance(row, entry)
         end
 
-        function tab:AddButton(text, callback, description, style)
+        local function addButton(container, text, callback, description, style)
             local primary = style == "primary"
             local button = create("TextButton", {
                 Size = UDim2.new(1, 0, 0, 34),
@@ -2768,8 +3181,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 BorderSizePixel = 0,
                 Text = "",
                 AutoButtonColor = false,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
             addCorner(button, 8)
             local buttonStroke = addStroke(
                 button,
@@ -2825,12 +3238,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return wrapInstance(button, entry)
         end
 
-        function tab:AddToggle(text, default, callback, description, stateLabels, flag)
+-- module: controls/toggle.lua
+        local function addToggle(container, text, default, callback, description, stateLabels, flag)
             local key = tostring(text)
             local enabled = default == true
             local handle = nil
 
-            local row, rowStroke = makeRow(46, "TextButton")
+            local row, rowStroke = makeRow(container, 46, "TextButton")
             row.Text = ""
             row.AutoButtonColor = false
 
@@ -2916,7 +3330,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return handle
         end
 
-        function tab:AddSlider(text, min, max, default, callback, description, step, format, flag)
+-- module: controls/slider.lua
+        local function addSlider(container, text, min, max, default, callback, description, step, format, flag)
             local key = tostring(text)
             min = finiteNumber(min) or 0
             max = finiteNumber(max) or 100
@@ -2933,7 +3348,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local value = math.clamp(roundTo(startValue, step) or startValue, min, max)
             local handle = nil
 
-            local row = makeRow(58)
+            local row = makeRow(container, 58)
             local label = makeRowTitle(row, key, 90)
             label.Size = UDim2.new(1, -110, 0, 16)
             label.Position = UDim2.fromOffset(12, 11)
@@ -3015,6 +3430,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 BackgroundTransparency = 1,
                 Text = "",
                 AutoButtonColor = false,
+                -- Active = false lets the parent ScrollingFrame keep touch
+                -- scrolling. InputBegan still fires for the hit test.
+                Active = false,
             }, row)
 
             setValue = function(newValue, fire)
@@ -3062,36 +3480,21 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 setValue(raw, true)
             end
 
-            table.insert(Window._connections, hitbox.InputBegan:Connect(function(input)
+            -- Drags go through the one window-level drag controller.
+            -- Releases outside the window are caught by the same controller.
+            addConn(hitbox.InputBegan:Connect(function(input)
                 if input.UserInputType ~= Enum.UserInputType.MouseButton1
                     and input.UserInputType ~= Enum.UserInputType.Touch then
                     return
                 end
+                beginDrag(hitbox, function(changed)
+                    if dragging then
+                        updateFromInput(changed)
+                    end
+                end, stopSliderDrag)
                 dragging = true
                 updateFromInput(input)
                 safeTween(knob, ANIM.Fast, { Size = UDim2.fromOffset(4, 14) })
-            end))
-
-            table.insert(Window._connections, UserInputService.InputChanged:Connect(function(input)
-                if not dragging then
-                    return
-                end
-                if input.UserInputState == Enum.UserInputState.Cancel then
-                    stopSliderDrag()
-                    return
-                end
-                if input.UserInputType ~= Enum.UserInputType.MouseMovement
-                    and input.UserInputType ~= Enum.UserInputType.Touch then
-                    return
-                end
-                updateFromInput(input)
-            end))
-
-            table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    stopSliderDrag()
-                end
             end))
 
             setValue(value, false)
@@ -3122,10 +3525,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return handle
         end
 
+-- module: controls/dropdown.lua
         -- Pass true (or { Multi = true }) as the fifth argument to enable
         -- multi-select. The callback then receives a map of active values,
         -- for example { ["Option A"] = true, ["Option B"] = true }.
-        function tab:AddDropdown(text, options, callback, description, multiSelect, flag)
+        local function addDropdown(container, text, options, callback, description, multiSelect, flag)
             local key = tostring(text)
             local items = {}
             if type(options) == "table" then
@@ -3191,12 +3595,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 return nextMap
             end
 
-            local row = makeRow(46)
+            local dropdownHeight = isMobile and 32 or 26
+            local row = makeRow(container, isMobile and 54 or 46)
             makeRowTitle(row, key, 158)
 
             local button = create("TextButton", {
-                Position = UDim2.new(1, -146, 0.5, -13),
-                Size = UDim2.fromOffset(134, 26),
+                Position = UDim2.new(1, -146, 0.5, -dropdownHeight * 0.5),
+                Size = UDim2.fromOffset(134, dropdownHeight),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 Text = "",
@@ -3264,22 +3669,72 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 safeTween(button, ANIM.Fast, { BackgroundColor3 = theme.SurfaceAlt })
             end))
 
+            local POPUP_W = 150
+            local headerHeight = isMobile and 32 or 28
             local popup = create("Frame", {
                 Name = "DropdownPopup",
-                Size = UDim2.fromOffset(150, 0),
+                Size = UDim2.fromOffset(POPUP_W, 0),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 ClipsDescendants = true,
                 Visible = false,
-                ZIndex = 1000,
+                ZIndex = LAYERS.Popover,
             }, screenGui)
             table.insert(ownedInstances, popup)
             addCorner(popup, 8)
             local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
 
+            -- Live search box at the top of the popup.
+            local searchBox = create("TextBox", {
+                Position = UDim2.fromOffset(6, 6),
+                Size = UDim2.new(1, multi and -68 or -12, 0, headerHeight - 8),
+                BackgroundColor3 = theme.Surface,
+                BorderSizePixel = 0,
+                Font = FONT_REGULAR,
+                Text = "",
+                PlaceholderText = "Search",
+                PlaceholderColor3 = theme.Muted,
+                TextEditable = true,
+                ClearTextOnFocus = false,
+                TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextColor3 = theme.Text,
+                ZIndex = LAYERS.Popover + 1,
+            }, popup)
+            addCorner(searchBox, 5)
+            create("UIPadding", {
+                PaddingLeft = UDim.new(0, 5),
+                PaddingRight = UDim.new(0, 5),
+            }, searchBox)
+            local searchStroke = addStroke(searchBox, theme.Stroke, 1, 0.4)
+
+            local selectAllButton = nil
+            local clearAllButton = nil
+            if multi then
+                local function makeActionButton(x, width, labelText)
+                    local button = create("TextButton", {
+                        Position = UDim2.new(1, x, 0, 6),
+                        Size = UDim2.fromOffset(width, headerHeight - 8),
+                        BackgroundColor3 = theme.Surface,
+                        BorderSizePixel = 0,
+                        Font = FONT_MEDIUM,
+                        Text = labelText,
+                        TextSize = 9,
+                        TextColor3 = theme.Muted,
+                        AutoButtonColor = false,
+                        ZIndex = LAYERS.Popover + 1,
+                    }, popup)
+                    addCorner(button, 5)
+                    addStroke(button, theme.Stroke, 1, 0.4)
+                    return button
+                end
+                selectAllButton = makeActionButton(-60, 28, "All")
+                clearAllButton = makeActionButton(-29, 24, "Clr")
+            end
+
             local list = create("ScrollingFrame", {
-                Position = UDim2.fromOffset(4, 4),
-                Size = UDim2.new(1, -8, 1, -8),
+                Position = UDim2.fromOffset(4, headerHeight),
+                Size = UDim2.new(1, -8, 1, -(headerHeight + 4)),
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
                 CanvasSize = UDim2.new(0, 0, 0, 0),
@@ -3287,7 +3742,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 ScrollBarThickness = 2,
                 ScrollBarImageColor3 = theme.Stroke,
                 ScrollBarImageTransparency = 0.3,
-                ZIndex = 1001,
+                ZIndex = LAYERS.Popover + 1,
             }, popup)
             create("UIListLayout", {
                 Padding = UDim.new(0, 2),
@@ -3298,10 +3753,36 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 popup.BackgroundColor3 = active.SurfaceAlt
                 popupStroke.Color = active.Stroke
                 list.ScrollBarImageColor3 = active.Stroke
+                searchBox.BackgroundColor3 = active.Surface
+                searchBox.TextColor3 = active.Text
+                searchBox.PlaceholderColor3 = active.Muted
+                searchStroke.Color = active.Stroke
+                if selectAllButton then
+                    selectAllButton.BackgroundColor3 = active.Surface
+                    selectAllButton.TextColor3 = active.Muted
+                end
+                if clearAllButton then
+                    clearAllButton.BackgroundColor3 = active.Surface
+                    clearAllButton.TextColor3 = active.Muted
+                end
             end)
 
             local optionButtons = {}
+            local query = ""
             local handle = nil
+
+            local function filteredItems()
+                if query == "" then
+                    return items
+                end
+                local out = {}
+                for _, item in ipairs(items) do
+                    if item:lower():find(query, 1, true) then
+                        table.insert(out, item)
+                    end
+                end
+                return out
+            end
 
             local function isOptionSelected(value)
                 if multi then
@@ -3347,6 +3828,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
             local isOpen = false
             local closeToken = 0
+            local rebuildOptions
             local function close()
                 if not isOpen then
                     return
@@ -3358,6 +3840,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
                 safeTween(chevron, ANIM.Fast, { Rotation = 0 })
                 safeTween(buttonStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.2 })
+                if query ~= "" or searchBox.Text ~= "" then
+                    query = ""
+                    searchBox.Text = ""
+                    rebuildOptions()
+                end
                 task.delay(0.16, function()
                     if token == closeToken and not isOpen and popup.Parent then
                         popup.Visible = false
@@ -3379,7 +3866,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 local size = button.AbsoluteSize
                 -- Touch screens get taller option rows (minimum hit target ~40px).
                 local optionHeight = isMobile and 40 or 26
-                local wanted = math.min(#items * (optionHeight + 2) + 8, isMobile and 240 or 184)
+                local shownCount = #filteredItems()
+                local wanted = math.min(
+                    shownCount * (optionHeight + 2) + headerHeight + 6,
+                    isMobile and 260 or 200
+                )
                 local screen = screenGui.AbsoluteSize
 
                 local x = math.clamp(
@@ -3393,12 +3884,25 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
 
                 popup.Position = UDim2.fromOffset(x, y)
-                popup.Size = UDim2.fromOffset(150, 0)
+                popup.Size = UDim2.fromOffset(POPUP_W, 0)
                 popup.Visible = true
-                safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(150, wanted) })
+                safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, wanted) })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
                 safeTween(chevron, ANIM.Normal, { Rotation = 180 })
                 safeTween(buttonStroke, ANIM.Fast, { Color = theme.Accent, Transparency = 0 })
+            end
+
+            local function resizePopup()
+                if not isOpen then
+                    return
+                end
+                local optionHeight = isMobile and 40 or 26
+                local shownCount = #filteredItems()
+                local height = math.min(
+                    shownCount * (optionHeight + 2) + headerHeight + 6,
+                    isMobile and 260 or 200
+                )
+                safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, height) })
             end
 
             addConn(button.MouseButton1Click:Connect(function()
@@ -3419,8 +3923,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     Text = "",
                     AutoButtonColor = false,
                     LayoutOrder = index,
-                    ZIndex = 1002,
-                    Active = true,
+                    ZIndex = LAYERS.Popover + 2,
                 }, list)
                 addCorner(optionButton, 5)
 
@@ -3434,7 +3937,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextColor3 = theme.Muted,
                     TextTruncate = Enum.TextTruncate.AtEnd,
-                    ZIndex = 1003,
+                    ZIndex = LAYERS.Popover + 3,
                 }, optionButton)
 
                 local optionEntry = {
@@ -3487,21 +3990,81 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 table.insert(optionButtons, optionEntry)
             end
 
-            local function rebuildOptions()
+            -- rebuildOptions is called from close(), which is defined first.
+            rebuildOptions = function()
                 for _, entry in ipairs(optionButtons) do
                     if entry.button and entry.button.Parent then
                         entry.button:Destroy()
                     end
                 end
                 table.clear(optionButtons)
-                for index, option in ipairs(items) do
+                local visibleItems = filteredItems()
+                for index, option in ipairs(visibleItems) do
                     buildOption(option, index)
+                end
+                if #visibleItems == 0 then
+                    local emptyLabel = create("TextLabel", {
+                        Name = "EmptyLabel",
+                        Size = UDim2.new(1, 0, 0, 26),
+                        BackgroundTransparency = 1,
+                        Font = FONT_REGULAR,
+                        Text = "No results",
+                        TextSize = 10,
+                        TextColor3 = theme.Muted,
+                        ZIndex = LAYERS.Popover + 2,
+                    }, list)
+                    table.insert(optionButtons, {
+                        button = emptyLabel,
+                        label = emptyLabel,
+                        value = nil,
+                        hovered = false,
+                        placeholder = true,
+                    })
                 end
                 refreshOptions()
                 updateLabel()
             end
 
             rebuildOptions()
+
+            addConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                query = searchBox.Text:lower()
+                rebuildOptions()
+                resizePopup()
+            end))
+            addConn(searchBox.Focused:Connect(function()
+                safeTween(searchStroke, ANIM.Fast, { Color = theme.Accent, Transparency = 0 })
+            end))
+            addConn(searchBox.FocusLost:Connect(function()
+                safeTween(searchStroke, ANIM.Fast, { Color = theme.Stroke, Transparency = 0.4 })
+            end))
+
+            local function chooseSelection(nextMap, silent)
+                selectedMap = nextMap
+                updateLabel()
+                refreshOptions()
+                if handle then
+                    emitChange(handle)
+                end
+                if not silent then
+                    fireCallback(callback, copySelection())
+                end
+            end
+
+            if selectAllButton then
+                addConn(selectAllButton.MouseButton1Click:Connect(function()
+                    local nextMap = {}
+                    for _, item in ipairs(items) do
+                        nextMap[item] = true
+                    end
+                    chooseSelection(nextMap, false)
+                end))
+            end
+            if clearAllButton then
+                addConn(clearAllButton.MouseButton1Click:Connect(function()
+                    chooseSelection({}, false)
+                end))
+            end
             bindTheme(function(active)
                 -- Re-apply selected and hovered option looks after SetTheme.
                 button.BackgroundColor3 = dropdownHovered
@@ -3647,6 +4210,69 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                     return true
                 end,
+                SelectAll = function(a, b)
+                    local silent
+                    if a == handle then
+                        silent = b
+                    else
+                        silent = a
+                    end
+                    if multi then
+                        local nextMap = {}
+                        for _, item in ipairs(items) do
+                            nextMap[item] = true
+                        end
+                        chooseSelection(nextMap, silent == true)
+                    end
+                    return multi
+                end,
+                -- Fills the dropdown with the current Players list.
+                RefreshPlayers = function(a, b)
+                    local silent
+                    if a == handle then
+                        silent = b
+                    else
+                        silent = a
+                    end
+                    local names = {}
+                    for _, player in ipairs(Players:GetPlayers()) do
+                        table.insert(names, player.Name)
+                    end
+                    if #names == 0 then
+                        names = { "None" }
+                    end
+                    table.sort(names)
+                    items = names
+                    if multi then
+                        local nextMap = {}
+                        for _, item in ipairs(items) do
+                            if selectedMap[item] then
+                                nextMap[item] = true
+                            end
+                        end
+                        selectedMap = nextMap
+                    else
+                        local stillValid = false
+                        for _, item in ipairs(items) do
+                            if item == selected then
+                                stillValid = true
+                                break
+                            end
+                        end
+                        if not stillValid then
+                            selected = items[1]
+                        end
+                    end
+                    rebuildOptions()
+                    if isOpen then
+                        close()
+                    end
+                    updateLabel()
+                    emitChange(handle)
+                    if silent ~= true then
+                        fireCallback(callback, multi and copySelection() or selected)
+                    end
+                end,
                 Open = function()
                     if not isOpen then
                         open()
@@ -3671,19 +4297,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return handle
         end
 
-        function tab:AddInput(text, default, callback, description, flag)
+-- module: controls/input.lua
+        local function addInput(container, text, default, callback, description, flag)
             local key = tostring(text)
             local current = tostring(default or "")
             local committed = current
             local handle = nil
 
-            local row = makeRow(46)
+            -- Touch screens get a taller box and row for easier tapping.
+            local boxHeight = isMobile and 34 or 26
+            local row = makeRow(container, isMobile and 54 or 46)
             makeRowTitle(row, key, 166)
 
             local boxFocused = false
             local box = create("TextBox", {
-                Position = UDim2.new(1, -150, 0.5, -13),
-                Size = UDim2.fromOffset(138, 26),
+                Position = UDim2.new(1, -150, 0.5, -boxHeight * 0.5),
+                Size = UDim2.fromOffset(138, boxHeight),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 Font = FONT_REGULAR,
@@ -3773,28 +4402,21 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return handle
         end
 
-        function tab:AddKeybind(text, defaultKey, callback, description, mode, flag)
+-- module: controls/keybind.lua
+        local function addKeybind(container, text, defaultKey, callback, description, mode, flag)
             local key = tostring(text)
             local currentKey = defaultKey
             mode = normalizeKeybindMode(mode)
             local active = false
             local handle = nil
-            if type(currentKey) == "string" then
-                local ok, resolved = pcall(function()
-                    return Enum.KeyCode[currentKey]
-                end)
-                currentKey = ok and resolved or nil
-            end
-            if typeof(currentKey) ~= "EnumItem" then
-                currentKey = Enum.KeyCode.Unknown
-            end
+            currentKey = resolveKeybindKey(currentKey)
 
-            local row = makeRow(46)
-            makeRowTitle(row, key, 126)
+            local row = makeRow(container, 46)
+            makeRowTitle(row, key, 176)
 
             local button = create("TextButton", {
-                Position = UDim2.new(1, -112, 0.5, -13),
-                Size = UDim2.fromOffset(100, 26),
+                Position = UDim2.new(1, -128, 0.5, -13),
+                Size = UDim2.fromOffset(78, 26),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 Text = "",
@@ -3808,12 +4430,43 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 1, 0),
                 Font = FONT_MEDIUM,
-                Text = currentKey.Name,
+                Text = keybindKeyName(currentKey),
                 TextSize = 11,
                 TextColor3 = theme.Text,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 ZIndex = 3,
             }, button)
+
+            -- Small mode chip on the row: Toggle -> Hold -> Always.
+            local modeButton = create("TextButton", {
+                Position = UDim2.new(1, -44, 0.5, -13),
+                Size = UDim2.fromOffset(38, 26),
+                BackgroundColor3 = theme.SurfaceAlt,
+                BorderSizePixel = 0,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 2,
+            }, row)
+            addCorner(modeButton, 6)
+            local modeStroke = addStroke(modeButton, theme.Stroke, 1, 0.2)
+            local modeLabel = create("TextLabel", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 1, 0),
+                Font = FONT_MEDIUM,
+                Text = "Tog",
+                TextSize = 9,
+                TextColor3 = theme.Muted,
+                ZIndex = 3,
+            }, modeButton)
+
+            local function shortMode(value)
+                if value == "Hold" then
+                    return "Hold"
+                elseif value == "Always" then
+                    return "All"
+                end
+                return "Tog"
+            end
 
             local listening = false
             local buttonHovered = false
@@ -3846,9 +4499,41 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     buttonStroke.Transparency = 0.2
                     label.TextColor3 = theme.Text
                 end
+                modeLabel.Text = shortMode(mode)
+                modeButton.BackgroundColor3 = theme.SurfaceAlt
+                modeStroke.Color = theme.Stroke
+                modeStroke.Transparency = 0.2
+                modeLabel.TextColor3 = theme.Muted
             end
 
             bindTheme(applyStyle)
+
+            local function setModeValue(newMode)
+                mode = normalizeKeybindMode(newMode)
+                active = false
+                applyStyle()
+                refreshKeybindHud()
+                return mode
+            end
+
+            addConn(modeButton.MouseButton1Click:Connect(function()
+                if listening then
+                    return
+                end
+                local nextMode = "Toggle"
+                if mode == "Toggle" then
+                    nextMode = "Hold"
+                elseif mode == "Hold" then
+                    nextMode = "Always"
+                end
+                setModeValue(nextMode)
+            end))
+            addConn(modeButton.MouseEnter:Connect(function()
+                modeLabel.TextColor3 = theme.Text
+            end))
+            addConn(modeButton.MouseLeave:Connect(function()
+                modeLabel.TextColor3 = theme.Muted
+            end))
 
             -- Key press handling for the Toggle, Hold and Always modes.
             -- The callback receives (key, activeState).
@@ -3856,10 +4541,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 if processed or listening then
                     return
                 end
-                if input.UserInputType ~= Enum.UserInputType.Keyboard then
-                    return
-                end
-                if currentKey == Enum.KeyCode.Unknown or input.KeyCode ~= currentKey then
+                -- Works for keyboard keys and mouse buttons. An unbound
+                -- key (Enum.KeyCode.Unknown) never matches.
+                if not inputMatchesKey(input, currentKey) then
                     return
                 end
                 if mode == "Hold" then
@@ -3880,10 +4564,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end))
 
             addConn(UserInputService.InputEnded:Connect(function(input)
-                if listening or input.UserInputType ~= Enum.UserInputType.Keyboard then
-                    return
-                end
-                if input.KeyCode ~= currentKey then
+                if listening or not inputMatchesKey(input, currentKey) then
                     return
                 end
                 if mode == "Hold" and active then
@@ -3949,7 +4630,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         currentKey = newKey
                     end
 
-                    label.Text = currentKey.Name
+                    label.Text = keybindKeyName(currentKey)
                     applyStyle()
 
                     if newKey then
@@ -3970,11 +4651,21 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     end
                     if input.UserInputType == Enum.UserInputType.Keyboard then
                         -- Escape cancels capture instead of binding Escape.
-                        if input.KeyCode == Enum.KeyCode.Escape then
+                        if input.KeyCode == Enum.KeyCode.Escape
+                            or input.KeyCode == Enum.KeyCode.ButtonB then
                             finish(nil)
+                        elseif input.KeyCode == Enum.KeyCode.Backspace
+                            or input.KeyCode == Enum.KeyCode.Delete then
+                            -- Backspace or Delete clears the bind (None).
+                            finish(Enum.KeyCode.Unknown)
                         else
                             finish(input.KeyCode)
                         end
+                    elseif input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.MouseButton2
+                        or input.UserInputType == Enum.UserInputType.MouseButton3 then
+                        -- Mouse buttons are valid binds.
+                        finish(input.UserInputType)
                     elseif input.KeyCode == Enum.KeyCode.ButtonB then
                         finish(nil)
                     end
@@ -3986,19 +4677,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end))
 
             local function setKey(newKey, silent)
-                if type(newKey) == "string" then
-                    local ok, resolved = pcall(function()
-                        return Enum.KeyCode[newKey]
-                    end)
-                    newKey = ok and resolved or nil
-                end
-                if typeof(newKey) ~= "EnumItem" then
+                if newKey == nil
+                    or (type(newKey) == "string"
+                        and (newKey == "" or newKey:lower() == "none")) then
+                    newKey = Enum.KeyCode.Unknown
+                elseif type(newKey) == "string" then
+                    newKey = resolveKeybindKey(newKey)
+                    if newKey == Enum.KeyCode.Unknown then
+                        return false
+                    end
+                elseif typeof(newKey) ~= "EnumItem" then
                     return false
                 end
 
                 currentKey = newKey
                 active = false
-                label.Text = currentKey.Name
+                label.Text = keybindKeyName(currentKey)
                 applyStyle()
                 emitChange(handle)
                 refreshKeybindHud()
@@ -4043,37 +4737,46 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end,
                 SetMode = function(a, b)
                     local newMode = a == handle and b or a
-                    mode = normalizeKeybindMode(newMode)
-                    active = false
-                    applyStyle()
-                    refreshKeybindHud()
-                    return mode
+                    return setModeValue(newMode)
                 end,
                 GetMode = function()
                     return mode
+                end,
+                GetActive = function()
+                    return active == true
+                end,
+                IsActive = function()
+                    return active == true
                 end,
                 Row = row,
             }
             attachVisibility(handle, entry)
             registerFlag(flag, "keybind", handle, name)
+            refreshKeybindHud()
             return handle
         end
 
-        function tab:AddColorPicker(text, defaultColor, callback, description, flag)
+-- module: controls/colorpicker.lua
+        local function addColorPicker(container, text, defaultColor, callback, description, flag)
             local key = tostring(text)
             if typeof(defaultColor) ~= "Color3" then
                 defaultColor = Color3.fromRGB(255, 255, 255)
             end
 
             local hue, saturation, value = defaultColor:ToHSV()
+            -- Transparency: 0 is opaque, 1 is fully clear. Roblox Color3 has
+            -- no alpha, so the picker keeps it next to the color.
+            local transparency = 0
             local handle = nil
 
-            local row = makeRow(46)
-            makeRowTitle(row, key, 66)
+            local row = makeRow(container, isMobile and 54 or 46)
+            makeRowTitle(row, key, isMobile and 80 or 68)
 
+            local swatchWidth = isMobile and 44 or 38
+            local swatchHeight = isMobile and 32 or 26
             local swatch = create("TextButton", {
-                Position = UDim2.new(1, -50, 0.5, -13),
-                Size = UDim2.fromOffset(38, 26),
+                Position = UDim2.new(1, -(swatchWidth + 12), 0.5, -swatchHeight * 0.5),
+                Size = UDim2.fromOffset(swatchWidth, swatchHeight),
                 BackgroundColor3 = defaultColor,
                 BorderSizePixel = 0,
                 Text = "",
@@ -4083,13 +4786,15 @@ function XELIB:MakeWindow(config: WindowConfig?)
             addCorner(swatch, 6)
             local swatchStroke = addStroke(swatch, theme.Stroke, 1, 0.1)
 
+            local POPUP_W = 236
+            local POPUP_H = 288
             local popup = create("Frame", {
-                Size = UDim2.fromOffset(224, 0),
+                Size = UDim2.fromOffset(POPUP_W, 0),
                 BackgroundColor3 = theme.SurfaceAlt,
                 BorderSizePixel = 0,
                 ClipsDescendants = true,
                 Visible = false,
-                ZIndex = 1200,
+                ZIndex = LAYERS.Popover + 10,
             }, screenGui)
             table.insert(ownedInstances, popup)
             addCorner(popup, 8)
@@ -4097,11 +4802,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
             local saturationBox = create("ImageLabel", {
                 Position = UDim2.fromOffset(12, 12),
-                Size = UDim2.fromOffset(156, 156),
+                Size = UDim2.fromOffset(150, 150),
                 BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
                 Image = "rbxassetid://4155801252",
                 BorderSizePixel = 0,
-                ZIndex = 1201,
+                ZIndex = LAYERS.Popover + 11,
             }, popup)
             addCorner(saturationBox, 4)
             local saturationStroke = addStroke(saturationBox, theme.Stroke, 1, 0.6)
@@ -4112,17 +4817,17 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Size = UDim2.fromOffset(10, 10),
                 BackgroundColor3 = Color3.new(1, 1, 1),
                 BorderSizePixel = 0,
-                ZIndex = 1202,
+                ZIndex = LAYERS.Popover + 12,
             }, saturationBox)
             addCorner(saturationCursor, 5)
             addStroke(saturationCursor, Color3.new(0, 0, 0), 1, 0.25)
 
             local hueBar = create("Frame", {
-                Position = UDim2.fromOffset(180, 12),
-                Size = UDim2.fromOffset(12, 156),
+                Position = UDim2.fromOffset(170, 12),
+                Size = UDim2.fromOffset(12, 150),
                 BackgroundColor3 = Color3.new(1, 1, 1),
                 BorderSizePixel = 0,
-                ZIndex = 1201,
+                ZIndex = LAYERS.Popover + 11,
             }, popup)
             addCorner(hueBar, 6)
             create("UIGradient", {
@@ -4144,30 +4849,128 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Size = UDim2.fromOffset(18, 4),
                 BackgroundColor3 = Color3.new(1, 1, 1),
                 BorderSizePixel = 0,
-                ZIndex = 1202,
+                ZIndex = LAYERS.Popover + 12,
             }, hueBar)
             addCorner(hueCursor, 2)
             addStroke(hueCursor, Color3.new(0, 0, 0), 1, 0.3)
 
-            local hexLabel = create("TextLabel", {
-                BackgroundTransparency = 1,
-                Position = UDim2.fromOffset(12, 178),
-                Size = UDim2.new(1, -24, 0, 16),
+            -- Alpha bar: color at the top (opaque), clear at the bottom.
+            local alphaBar = create("Frame", {
+                Position = UDim2.fromOffset(190, 12),
+                Size = UDim2.fromOffset(12, 150),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 11,
+            }, popup)
+            addCorner(alphaBar, 6)
+            local alphaGradient = create("UIGradient", {
+                Rotation = 90,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0),
+                    NumberSequenceKeypoint.new(1, 1),
+                }),
+            }, alphaBar)
+            local alphaCursor = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 0, transparency, 0),
+                Size = UDim2.fromOffset(18, 4),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BorderSizePixel = 0,
+                ZIndex = LAYERS.Popover + 12,
+            }, alphaBar)
+            addCorner(alphaCursor, 2)
+            addStroke(alphaCursor, Color3.new(0, 0, 0), 1, 0.3)
+
+            local hexBox = create("TextBox", {
+                Position = UDim2.fromOffset(12, 172),
+                Size = UDim2.fromOffset(108, 24),
+                BackgroundColor3 = theme.Surface,
+                BorderSizePixel = 0,
                 Font = FONT_MONO,
                 Text = colorToHex(defaultColor),
+                PlaceholderText = "#RRGGBB",
+                PlaceholderColor3 = theme.Muted,
+                TextEditable = true,
+                ClearTextOnFocus = false,
                 TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                TextColor3 = theme.Text,
+                ZIndex = LAYERS.Popover + 11,
+            }, popup)
+            addCorner(hexBox, 5)
+            local hexStroke = addStroke(hexBox, theme.Stroke, 1, 0.3)
+
+            local function makeSmallButton(x, textValue)
+                local button = create("TextButton", {
+                    Position = UDim2.fromOffset(x, 172),
+                    Size = UDim2.fromOffset(48, 24),
+                    BackgroundColor3 = theme.Surface,
+                    BorderSizePixel = 0,
+                    Font = FONT_MEDIUM,
+                    Text = textValue,
+                    TextSize = 10,
+                    TextColor3 = theme.Text,
+                    AutoButtonColor = false,
+                    ZIndex = LAYERS.Popover + 11,
+                }, popup)
+                addCorner(button, 5)
+                local stroke = addStroke(button, theme.Stroke, 1, 0.3)
+                return button, stroke
+            end
+            local copyButton, copyStroke = makeSmallButton(126, "Copy")
+            local pasteButton, pasteStroke = makeSmallButton(176, "Paste")
+
+            local presetsLabel = create("TextLabel", {
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(12, 202),
+                Size = UDim2.new(1, -24, 0, 12),
+                Font = FONT_MEDIUM,
+                Text = "PRESETS",
+                TextSize = 9,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextColor3 = theme.Muted,
-                ZIndex = 1201,
+                ZIndex = LAYERS.Popover + 11,
             }, popup)
+            local recentsLabel = create("TextLabel", {
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(12, 246),
+                Size = UDim2.new(1, -24, 0, 12),
+                Font = FONT_MEDIUM,
+                Text = "RECENT",
+                TextSize = 9,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextColor3 = theme.Muted,
+                ZIndex = LAYERS.Popover + 11,
+            }, popup)
+
+            local PRESET_HEX = {
+                "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
+                "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
+            }
+            local recentColors = {}
+            local recentSwatches = {}
 
             bindTheme(function(active)
                 popup.BackgroundColor3 = active.SurfaceAlt
                 popupStroke.Color = active.Stroke
                 swatchStroke.Color = active.Stroke
                 saturationStroke.Color = active.Stroke
-                hexLabel.TextColor3 = active.Muted
+                hexBox.BackgroundColor3 = active.Surface
+                hexBox.TextColor3 = active.Text
+                hexBox.PlaceholderColor3 = active.Muted
+                hexStroke.Color = active.Stroke
+                copyButton.BackgroundColor3 = active.Surface
+                copyButton.TextColor3 = active.Text
+                copyStroke.Color = active.Stroke
+                pasteButton.BackgroundColor3 = active.Surface
+                pasteButton.TextColor3 = active.Text
+                pasteStroke.Color = active.Stroke
+                presetsLabel.TextColor3 = active.Muted
+                recentsLabel.TextColor3 = active.Muted
             end)
+
+            local hexFocused = false
+            local applyColor = nil
 
             local function render(fire)
                 local color = Color3.fromHSV(hue, saturation, value)
@@ -4175,29 +4978,75 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 saturationBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
                 saturationCursor.Position = UDim2.new(saturation, 0, 1 - value, 0)
                 hueCursor.Position = UDim2.new(0.5, 0, hue, 0)
+                alphaBar.BackgroundColor3 = color
+                alphaCursor.Position = UDim2.new(0.5, 0, transparency, 0)
                 swatch.BackgroundColor3 = color
-                hexLabel.Text = colorToHex(color)
+                swatch.BackgroundTransparency = transparency
+                if not hexFocused then
+                    hexBox.Text = colorToHex(color)
+                end
                 if handle then
                     emitChange(handle)
                 end
 
                 if fire then
-                    fireCallback(callback, color)
+                    fireCallback(callback, color, transparency)
                 end
+            end
+
+            -- Recent swatches. Each click applies that color.
+            local function rebuildRecents()
+                for _, button in ipairs(recentSwatches) do
+                    if button and button.Parent then
+                        button:Destroy()
+                    end
+                end
+                table.clear(recentSwatches)
+                for index, hex in ipairs(recentColors) do
+                    local color = hexToColor(hex)
+                    if color then
+                        local button = create("TextButton", {
+                            Position = UDim2.fromOffset(12 + (index - 1) * 24, 260),
+                            Size = UDim2.fromOffset(20, 20),
+                            BackgroundColor3 = color,
+                            BorderSizePixel = 0,
+                            Text = "",
+                            AutoButtonColor = false,
+                            ZIndex = LAYERS.Popover + 11,
+                        }, popup)
+                        addCorner(button, 4)
+                        addStroke(button, theme.Stroke, 1, 0.2)
+                        addConn(button.MouseButton1Click:Connect(function()
+                            applyColor(color, 0, true, true)
+                        end))
+                        table.insert(recentSwatches, button)
+                    end
+                end
+            end
+
+            local function rememberCurrent()
+                local hex = colorToHex(Color3.fromHSV(hue, saturation, value))
+                if hex == nil then
+                    return
+                end
+                for index, existing in ipairs(recentColors) do
+                    if existing == hex then
+                        table.remove(recentColors, index)
+                        break
+                    end
+                end
+                table.insert(recentColors, 1, hex)
+                while #recentColors > 8 do
+                    table.remove(recentColors)
+                end
+                rebuildRecents()
             end
 
             local isOpen = false
             local activeDrag = nil
-            local dragConnection = nil
 
             local function stopDrag()
                 activeDrag = nil
-                if dragConnection then
-                    pcall(function()
-                        dragConnection:Disconnect()
-                    end)
-                    dragConnection = nil
-                end
             end
             table.insert(dragStops, stopDrag)
 
@@ -4215,6 +5064,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     hue = math.clamp(
                         (mouse.Y - hueBar.AbsolutePosition.Y)
                             / math.max(hueBar.AbsoluteSize.Y, 1),
+                        0,
+                        1
+                    )
+                elseif activeDrag == "alpha" then
+                    transparency = math.clamp(
+                        (mouse.Y - alphaBar.AbsolutePosition.Y)
+                            / math.max(alphaBar.AbsoluteSize.Y, 1),
                         0,
                         1
                     )
@@ -4237,25 +5093,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end
 
             local function startDrag(kind)
+                -- beginDrag may stop a previous drag first. Set the new kind
+                -- after that, so the old stop does not clear it.
+                beginDrag(alphaBar, updateDrag, stopDrag)
                 activeDrag = kind
-                if dragConnection then
-                    pcall(function()
-                        dragConnection:Disconnect()
-                    end)
-                    dragConnection = nil
-                end
-
-                dragConnection = UserInputService.InputChanged:Connect(function(input)
-                    if input.UserInputState == Enum.UserInputState.Cancel then
-                        stopDrag()
-                        return
-                    end
-                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
-                        and input.UserInputType ~= Enum.UserInputType.Touch then
-                        return
-                    end
-                    updateDrag()
-                end)
                 updateDrag()
             end
 
@@ -4269,7 +5110,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 local token = closeToken
                 stopDrag()
                 safeTween(popup, ANIM.Fast, {
-                    Size = UDim2.fromOffset(224, 0),
+                    Size = UDim2.fromOffset(POPUP_W, 0),
                 })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
                 task.delay(0.16, function()
@@ -4292,23 +5133,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 local position = swatch.AbsolutePosition
                 local size = swatch.AbsoluteSize
                 local screen = screenGui.AbsoluteSize
-                local wantedHeight = 208
 
                 local x = math.clamp(
-                    position.X + size.X - 224,
+                    position.X + size.X - POPUP_W,
                     8,
-                    math.max(8, screen.X - 232)
+                    math.max(8, screen.X - POPUP_W - 8)
                 )
                 local y = position.Y + size.Y + 6
-                if y + wantedHeight > screen.Y - 8 then
-                    y = math.max(8, position.Y - wantedHeight - 6)
+                if y + POPUP_H > screen.Y - 8 then
+                    y = math.max(8, position.Y - POPUP_H - 6)
                 end
 
                 popup.Position = UDim2.fromOffset(x, y)
-                popup.Size = UDim2.fromOffset(224, 0)
+                popup.Size = UDim2.fromOffset(POPUP_W, 0)
                 popup.Visible = true
                 safeTween(popup, ANIM.Normal, {
-                    Size = UDim2.fromOffset(224, wantedHeight),
+                    Size = UDim2.fromOffset(POPUP_W, POPUP_H),
                 })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
             end
@@ -4321,57 +5161,124 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
             end))
 
-            addConn(create("TextButton", {
-                Position = UDim2.fromOffset(12, 12),
-                Size = UDim2.fromOffset(156, 156),
-                BackgroundTransparency = 1,
-                Text = "",
-                ZIndex = 1203,
-            }, popup).InputBegan:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    startDrag("saturation")
+            local function addHitbox(x, y, width, height, kind)
+                local hitbox = create("TextButton", {
+                    Position = UDim2.fromOffset(x, y),
+                    Size = UDim2.fromOffset(width, height),
+                    BackgroundTransparency = 1,
+                    Text = "",
+                    Active = false,
+                    AutoButtonColor = false,
+                    ZIndex = LAYERS.Popover + 13,
+                }, popup)
+                addConn(hitbox.InputBegan:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.Touch then
+                        startDrag(kind)
+                    end
+                end))
+            end
+            addHitbox(12, 12, 150, 150, "saturation")
+            addHitbox(170, 12, 12, 150, "hue")
+            addHitbox(190, 12, 12, 150, "alpha")
+
+            -- Hex input: type a value and press Enter or click away.
+            addConn(hexBox.Focused:Connect(function()
+                hexFocused = true
+                hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
+            end))
+            addConn(hexBox.FocusLost:Connect(function()
+                hexFocused = false
+                local parsedColor, parsedTransparency = parseHexColor(hexBox.Text)
+                if parsedColor then
+                    applyColor(parsedColor, parsedTransparency or transparency, true, true)
+                else
+                    hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
                 end
             end))
 
-            addConn(create("TextButton", {
-                Position = UDim2.fromOffset(180, 12),
-                Size = UDim2.fromOffset(12, 156),
-                BackgroundTransparency = 1,
-                Text = "",
-                ZIndex = 1203,
-            }, popup).InputBegan:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    startDrag("hue")
+            addConn(copyButton.MouseButton1Click:Connect(function()
+                local color = Color3.fromHSV(hue, saturation, value)
+                local hex = colorToHex(color)
+                if transparency > 0 then
+                    local alphaByte = clampChannel((1 - transparency) * 255)
+                    hex = hex .. string.format("%02X", alphaByte)
+                end
+                copyToClipboard(hex)
+                copyButton.Text = "Copied"
+                task.delay(1, function()
+                    if copyButton.Parent then
+                        copyButton.Text = "Copy"
+                    end
+                end)
+            end))
+            addConn(pasteButton.MouseButton1Click:Connect(function()
+                if type(env.ReadClipboard) ~= "function" then
+                    return
+                end
+                local ok, clip = pcall(env.ReadClipboard)
+                if not ok or type(clip) ~= "string" then
+                    return
+                end
+                local parsedColor, parsedTransparency = parseHexColor(clip)
+                if parsedColor then
+                    applyColor(parsedColor, parsedTransparency or 0, true, true)
                 end
             end))
 
-            table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    stopDrag()
+            -- Preset swatches.
+            for index, hex in ipairs(PRESET_HEX) do
+                local color = hexToColor(hex)
+                if color then
+                    local button = create("TextButton", {
+                        Position = UDim2.fromOffset(12 + (index - 1) * 26, 216),
+                        Size = UDim2.fromOffset(22, 22),
+                        BackgroundColor3 = color,
+                        BorderSizePixel = 0,
+                        Text = "",
+                        AutoButtonColor = false,
+                        ZIndex = LAYERS.Popover + 11,
+                    }, popup)
+                    addCorner(button, 4)
+                    addStroke(button, theme.Stroke, 1, 0.2)
+                    addConn(button.MouseButton1Click:Connect(function()
+                        applyColor(color, 0, true, true)
+                    end))
                 end
-            end))
+            end
 
-            local function setColor(color, silent)
+            applyColor = function(color, nextTransparency, fire, remember)
+                if type(color) == "string" then
+                    local parsedColor, parsedTransparency = parseHexColor(color)
+                    if not parsedColor then
+                        return false
+                    end
+                    color = parsedColor
+                    if nextTransparency == nil then
+                        nextTransparency = parsedTransparency
+                    end
+                end
                 if typeof(color) ~= "Color3" then
                     return false
                 end
                 hue, saturation, value = color:ToHSV()
-                render(false)
-                if not silent then
-                    fireCallback(callback, color)
+                if nextTransparency ~= nil then
+                    transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
                 end
+                if remember then
+                    rememberCurrent()
+                end
+                render(fire == true)
                 return true
             end
 
             render(false)
+            rebuildRecents()
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
             if fireOnInit then
-                fireCallback(callback, defaultColor)
+                fireCallback(callback, defaultColor, transparency)
             end
 
             handle = {
@@ -4382,10 +5289,35 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     else
                         color, silent = a, b
                     end
-                    return setColor(color, silent == true)
+                    return applyColor(color, nil, silent ~= true, true)
                 end,
                 Get = function()
                     return Color3.fromHSV(hue, saturation, value)
+                end,
+                GetTransparency = function()
+                    return transparency
+                end,
+                SetTransparency = function(a, b, c)
+                    local newValue, silent
+                    if a == handle then
+                        newValue, silent = b, c
+                    else
+                        newValue, silent = a, b
+                    end
+                    local number = finiteNumber(newValue)
+                    if number == nil then
+                        return false
+                    end
+                    transparency = math.clamp(number, 0, 1)
+                    render(false)
+                    if silent ~= true then
+                        fireCallback(
+                            callback,
+                            Color3.fromHSV(hue, saturation, value),
+                            transparency
+                        )
+                    end
+                    return true
                 end,
                 Row = row,
             }
@@ -4394,9 +5326,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return handle
         end
 
+-- module: controls/columns.lua
         -- Groups handles so they show or hide together, based on the state
         -- of one or more controls.
-        function tab:AddDependencyBox()
+        local function addDependencyBox(container)
             local members = {}
             local dependencies = {}
             local listening = false
@@ -4509,14 +5442,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
         -- Splits the tab into two side-by-side columns. Each column has the
         -- same Add* methods as the tab.
-        function tab:AddColumns()
+        local function addColumns(container)
             local wrapper = create("Frame", {
                 Size = UDim2.new(1, 0, 0, 0),
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
                 ClipsDescendants = false,
-                LayoutOrder = nextOrder(),
-            }, activeContainer)
+                LayoutOrder = nextOrder(container),
+            }, container)
             local frames = {
                 create("Frame", {
                     Position = UDim2.fromOffset(0, 0),
@@ -4551,15 +5484,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
             for _, frame in ipairs(frames) do
                 local column = { Frame = frame }
                 for _, methodName in ipairs(methodNames) do
+                    -- The container is passed as a normal argument. No shared
+                    -- state is changed, so a yield or error cannot leak a
+                    -- column container into later calls.
                     column[methodName] = function(self, ...)
-                        local previous = activeContainer
-                        activeContainer = frame
-                        local results = table.pack(pcall(tab[methodName], tab, ...))
-                        activeContainer = previous
-                        if not results[1] then
-                            error(results[2], 0)
-                        end
-                        return table.unpack(results, 2, results.n)
+                        return builders[methodName](frame, ...)
                     end
                 end
                 table.insert(columns, column)
@@ -4567,9 +5496,31 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return columns[1], columns[2]
         end
 
+        builders = {
+            AddSection = addSection,
+            AddDivider = addDivider,
+            AddLabel = addLabel,
+            AddParagraph = addParagraph,
+            AddButton = addButton,
+            AddToggle = addToggle,
+            AddSlider = addSlider,
+            AddDropdown = addDropdown,
+            AddInput = addInput,
+            AddKeybind = addKeybind,
+            AddColorPicker = addColorPicker,
+            AddDependencyBox = addDependencyBox,
+            AddColumns = addColumns,
+        }
+        for methodName, builder in pairs(builders) do
+            tab[methodName] = function(self, ...)
+                return builder(page, ...)
+            end
+        end
+
         return tab
     end
 
+-- module: core/tabs.lua
     Window._tabs = tabs
     Window._theme = theme
 
@@ -4582,12 +5533,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
         return createTab(cfg.Name or "Tab", cfg.Icon, cfg.Description)
     end
 
+-- module: hud/notifications.lua
     local notificationContainer = create("Frame", {
         Name = "Notifications",
         Position = UDim2.new(1, -296, 0, 12),
         Size = UDim2.new(0, 280, 1, -24),
         BackgroundTransparency = 1,
-        ZIndex = 2000,
+        ZIndex = LAYERS.Notification,
     }, screenGui)
     create("UIListLayout", {
         Padding = UDim.new(0, 8),
@@ -4595,26 +5547,100 @@ function XELIB:MakeWindow(config: WindowConfig?)
         VerticalAlignment = Enum.VerticalAlignment.Bottom,
     }, notificationContainer)
 
+    -- Notification type variants use these theme keys.
+    local NOTIFICATION_TYPES = {
+        info = "Accent",
+        success = "Success",
+        warn = "Warn",
+        error = "Danger",
+    }
+    local function normalizeNotifyType(label)
+        if type(label) ~= "string" then
+            return "info"
+        end
+        local lowered = label:lower()
+        if lowered == "warning" then
+            return "warn"
+        end
+        if NOTIFICATION_TYPES[lowered] then
+            return lowered
+        end
+        return "info"
+    end
+
     function Window:Notify(titleText, message, duration)
         if Window._destroyed then
             return nil
         end
+
+        local notifyType = "info"
+        local actions = nil
+        local explicitKey = nil
         if type(titleText) == "table" then
             local options = titleText
             titleText = options.Title or options.title or ""
             message = options.Text or options.text or options.Message or message
             duration = options.Duration or options.duration or duration
+            notifyType = normalizeNotifyType(options.Type or options.type)
+            if type(options.Actions) == "table" then
+                actions = {}
+                for _, action in ipairs(options.Actions) do
+                    if type(action) == "table"
+                        and type(action.Callback) == "function" then
+                        table.insert(actions, {
+                            text = tostring(action.Text or action.text or "OK"),
+                            callback = action.Callback,
+                        })
+                        if #actions >= 3 then
+                            break
+                        end
+                    end
+                end
+                if #actions == 0 then
+                    actions = nil
+                end
+            end
+            if options.Key ~= nil then
+                explicitKey = tostring(options.Key)
+            end
+        elseif type(duration) == "string" then
+            -- Notify(title, message, type, duration) also works.
+            notifyType = normalizeNotifyType(duration)
+            duration = nil
         end
         duration = math.clamp(tonumber(duration) or 3, 1, 10)
+        titleText = tostring(titleText or "")
+        message = message ~= nil and tostring(message) or nil
+
+        -- Same title, text and type refresh the visible card instead of
+        -- adding a new one. Rapid toggles never spam the stack.
+        local key = explicitKey
+            or (notifyType .. "|" .. titleText .. "|" .. tostring(message or ""))
+        for _, item in ipairs(notifications) do
+            if item.key == key and type(item.refresh) == "function" then
+                item.refresh(duration)
+                return item
+            end
+        end
 
         if #notifications >= 4 then
+            for _, queued in ipairs(notificationQueue) do
+                if not queued.cancelled and queued.key == key then
+                    queued.duration = duration
+                    return queued.entry
+                end
+            end
             local queued = {
                 title = titleText,
                 message = message,
                 duration = duration,
                 cancelled = false,
+                key = key,
+                type = notifyType,
+                actions = actions,
             }
-            local entry = {}
+            local entry = { key = key }
+            queued.entry = entry
             entry.dismiss = function()
                 queued.cancelled = true
                 for index, item in ipairs(notificationQueue) do
@@ -4629,9 +5655,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
 
         notificationOrder = notificationOrder + 1
+        local typeKey = NOTIFICATION_TYPES[notifyType]
+        local cardHeight = actions and 84 or 58
 
         local card = create("TextButton", {
-            Size = UDim2.new(1, 0, 0, 58),
+            Size = UDim2.new(1, 0, 0, cardHeight),
             BackgroundColor3 = theme.Surface,
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
@@ -4639,7 +5667,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             AutoButtonColor = false,
             ClipsDescendants = true,
             LayoutOrder = notificationOrder,
-            ZIndex = 2001,
+            ZIndex = LAYERS.Notification + 1,
         }, notificationContainer)
         addCorner(card, 8)
         local cardStroke = addStroke(card, theme.Stroke, 1, 1)
@@ -4648,10 +5676,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
         local accent = create("Frame", {
             Position = UDim2.fromOffset(10, 14),
             Size = UDim2.fromOffset(3, 30),
-            BackgroundColor3 = theme.Accent,
+            BackgroundColor3 = theme[typeKey],
             BorderSizePixel = 0,
             BackgroundTransparency = 1,
-            ZIndex = 2002,
+            ZIndex = LAYERS.Notification + 2,
         }, card)
         addCorner(accent, 1.5)
 
@@ -4660,13 +5688,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
             Position = UDim2.fromOffset(22, 10),
             Size = UDim2.new(1, -34, 0, 16),
             Font = FONT_BOLD,
-            Text = tostring(titleText),
+            Text = titleText,
             TextSize = 12,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextColor3 = theme.Text,
             TextTransparency = 1,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 2002,
+            ZIndex = LAYERS.Notification + 2,
         }, card)
 
         local messageLabel = create("TextLabel", {
@@ -4674,35 +5702,18 @@ function XELIB:MakeWindow(config: WindowConfig?)
             Position = UDim2.fromOffset(22, 28),
             Size = UDim2.new(1, -34, 0, 15),
             Font = FONT_REGULAR,
-            Text = tostring(message or ""),
+            Text = message or "",
             TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextColor3 = theme.Muted,
             TextTransparency = 1,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 2002,
+            ZIndex = LAYERS.Notification + 2,
         }, card)
-
-        local progress = create("Frame", {
-            Position = UDim2.new(0, 0, 1, -2),
-            Size = UDim2.new(1, 0, 0, 2),
-            BackgroundColor3 = theme.Accent,
-            BorderSizePixel = 0,
-            BackgroundTransparency = 1,
-            ZIndex = 2002,
-        }, card)
-
-        bindTheme(function(active)
-            card.BackgroundColor3 = active.Surface
-            cardStroke.Color = active.Stroke
-            accent.BackgroundColor3 = active.Accent
-            titleLabel.TextColor3 = active.Text
-            messageLabel.TextColor3 = active.Muted
-            progress.BackgroundColor3 = active.Accent
-        end)
 
         local entry
         local closed = false
+        local dismiss = nil
         -- Tweens are tracked per key. A new tween on the same key cancels the
         -- old one, so an opening tween cannot overwrite a closing one.
         local cardTweens = {}
@@ -4722,7 +5733,58 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return tween
         end
 
-        local function dismiss()
+        local actionClicked = false
+        if actions then
+            local actionRow = create("Frame", {
+                Position = UDim2.fromOffset(22, 52),
+                Size = UDim2.new(1, -34, 0, 22),
+                BackgroundTransparency = 1,
+                ZIndex = LAYERS.Notification + 2,
+            }, card)
+            local count = #actions
+            local gap = 6
+            local buttonWidth = math.floor((246 - gap * (count - 1)) / count)
+            for index, action in ipairs(actions) do
+                local actionButton = create("TextButton", {
+                    Position = UDim2.fromOffset((index - 1) * (buttonWidth + gap), 0),
+                    Size = UDim2.fromOffset(buttonWidth, 22),
+                    BackgroundColor3 = theme.SurfaceAlt,
+                    BorderSizePixel = 0,
+                    Font = FONT_MEDIUM,
+                    Text = action.text,
+                    TextSize = 10,
+                    TextColor3 = theme.Text,
+                    AutoButtonColor = false,
+                    ZIndex = LAYERS.Notification + 3,
+                }, actionRow)
+                addCorner(actionButton, 5)
+                addConn(actionButton.MouseButton1Click:Connect(function()
+                    actionClicked = true
+                    fireCallback(action.callback)
+                    dismiss()
+                end))
+            end
+        end
+
+        local progress = create("Frame", {
+            Position = UDim2.new(0, 0, 1, -2),
+            Size = UDim2.new(1, 0, 0, 2),
+            BackgroundColor3 = theme[typeKey],
+            BorderSizePixel = 0,
+            BackgroundTransparency = 1,
+            ZIndex = LAYERS.Notification + 2,
+        }, card)
+
+        bindTheme(function(active)
+            card.BackgroundColor3 = active.Surface
+            cardStroke.Color = active.Stroke
+            accent.BackgroundColor3 = active[typeKey]
+            titleLabel.TextColor3 = active.Text
+            messageLabel.TextColor3 = active.Muted
+            progress.BackgroundColor3 = active[typeKey]
+        end)
+
+        dismiss = function()
             if closed then
                 return
             end
@@ -4759,15 +5821,28 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     nextItem = table.remove(notificationQueue, 1)
                 end
                 if nextItem then
-                    Window:Notify(nextItem.title, nextItem.message, nextItem.duration)
+                    Window:Notify({
+                        Title = nextItem.title,
+                        Text = nextItem.message,
+                        Duration = nextItem.duration,
+                        Type = nextItem.type,
+                        Actions = nextItem.actions,
+                        Key = nextItem.key,
+                    })
                 end
             end)
         end
 
-        entry = { dismiss = dismiss }
+        entry = { dismiss = dismiss, key = key }
         table.insert(notifications, entry)
 
-        addConn(card.MouseButton1Click:Connect(dismiss))
+        addConn(card.MouseButton1Click:Connect(function()
+            if actionClicked then
+                actionClicked = false
+                return
+            end
+            dismiss()
+        end))
 
         -- The timer pauses while the pointer is on the card.
         local hovered = false
@@ -4782,6 +5857,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     dismiss()
                 end
             end)
+        end
+
+        entry.refresh = function(newDuration)
+            if closed then
+                return
+            end
+            duration = math.clamp(tonumber(newDuration) or duration, 1, 10)
+            remaining = duration
+            startedAt = os.clock()
+            progress.Size = UDim2.new(1, 0, 0, 2)
+            anim("progressSize", progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+                Size = UDim2.new(0, 0, 0, 2),
+            })
+            if not hovered then
+                schedule(duration)
+            end
         end
 
         addConn(card.MouseEnter:Connect(function()
@@ -4828,6 +5919,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         return entry
     end
 
+-- module: core/window_state.lua
     function Window:Toggle(force)
         if Window._destroyed then
             return
@@ -4846,8 +5938,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if toggleButton and isMobile then
                 toggleButton.Visible = false
             end
-            uiScale.Scale = 0.97
-            safeTween(uiScale, ANIM.Normal, { Scale = 1 })
+            uiScale.Scale = currentScale * 0.97
+            safeTween(uiScale, ANIM.Normal, { Scale = currentScale })
         else
             closePopovers()
             cancelKeyCaptures()
@@ -4861,8 +5953,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if toggleButton then
                 toggleButton.Visible = true
             end
-            uiScale.Scale = 1
-            safeTween(uiScale, ANIM.Fast, { Scale = 0.97 })
+            uiScale.Scale = currentScale
+            safeTween(uiScale, ANIM.Fast, { Scale = currentScale * 0.97 })
             task.delay(0.12, function()
                 if not isOpen then
                     main.Visible = false
@@ -4910,8 +6002,24 @@ function XELIB:MakeWindow(config: WindowConfig?)
         screenGui.DisplayOrder = displayOrder
     end
 
+-- module: config/config.lua
+    function Window:SetScale(value)
+        local number = finiteNumber(value)
+        if number == nil then
+            return false
+        end
+        currentScale = math.clamp(number, 0.5, 1.5)
+        uiScale.Scale = currentScale
+        return true
+    end
+
+    function Window:GetScale()
+        return currentScale
+    end
+
     local CONFIG_VERSION = 2
     local CONFIG_FOLDER = "XELIB"
+    local AUTOLOAD_FILE = CONFIG_FOLDER .. "/autoload.json"
 
     local function encodeFlagValue(entry)
         local kind = entry.kind
@@ -4960,7 +6068,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if typeof(value) ~= "Color3" then
                 return nil
             end
-            return { r = value.R, g = value.G, b = value.B }
+            local alpha = 1
+            if type(entry.handle.GetTransparency) == "function" then
+                local ok, transparency = pcall(entry.handle.GetTransparency)
+                if ok and finiteNumber(transparency) ~= nil then
+                    alpha = 1 - math.clamp(transparency, 0, 1)
+                end
+            end
+            return { r = value.R, g = value.G, b = value.B, a = alpha }
         end
         return nil
     end
@@ -5011,8 +6126,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
             elseif kind == "color" then
                 local color = nil
+                local transparency = nil
                 if type(value) == "string" then
-                    color = hexToColor(value)
+                    local parsedColor, parsedTransparency = parseHexColor(value)
+                    color = parsedColor
+                    transparency = parsedTransparency
                 elseif type(value) == "table" then
                     local r = finiteNumber(value.r or value.R)
                     local g = finiteNumber(value.g or value.G)
@@ -5024,8 +6142,16 @@ function XELIB:MakeWindow(config: WindowConfig?)
                             math.clamp(b, 0, 1)
                         )
                     end
+                    local alpha = finiteNumber(value.a or value.A or value.alpha)
+                    if alpha ~= nil then
+                        transparency = 1 - math.clamp(alpha, 0, 1)
+                    end
                 end
                 if color then
+                    if transparency ~= nil
+                        and type(entry.handle.SetTransparency) == "function" then
+                        entry.handle.SetTransparency(transparency, true)
+                    end
                     return entry.handle.Set(color, true) == true
                 end
             end
@@ -5084,9 +6210,16 @@ function XELIB:MakeWindow(config: WindowConfig?)
             return true
         elseif kind == "color" then
             if type(value) == "string" then
-                return hexToColor(value) ~= nil
+                return parseHexColor(value) ~= nil
             end
             if type(value) == "table" then
+                local alpha = value.a or value.A or value.alpha
+                if alpha ~= nil then
+                    local number = finiteNumber(alpha)
+                    if number == nil or number < 0 or number > 1 then
+                        return false
+                    end
+                end
                 return finiteNumber(value.r or value.R) ~= nil
                     and finiteNumber(value.g or value.G) ~= nil
                     and finiteNumber(value.b or value.B) ~= nil
@@ -5120,7 +6253,30 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 cleanFlags[flag] = value
             end
         end
-        return { version = math.min(version, CONFIG_VERSION), flags = cleanFlags }
+        local cleanHud = {}
+        if type(data.hud) == "table" then
+            for key, pos in pairs(data.hud) do
+                if type(key) == "string"
+                    and type(pos) == "table"
+                    and finiteNumber(pos.x) ~= nil
+                    and finiteNumber(pos.y) ~= nil then
+                    cleanHud[key] = {
+                        x = finiteNumber(pos.x),
+                        y = finiteNumber(pos.y),
+                    }
+                end
+            end
+        end
+        local scale = finiteNumber(data.scale)
+        if scale ~= nil then
+            scale = math.clamp(scale, 0.5, 1.5)
+        end
+        return {
+            version = math.min(version, CONFIG_VERSION),
+            flags = cleanFlags,
+            hud = cleanHud,
+            scale = scale,
+        }
     end
 
     local function configPath(name)
@@ -5156,6 +6312,58 @@ function XELIB:MakeWindow(config: WindowConfig?)
         return applied
     end
 
+    local function collectHudValues()
+        local out = {}
+        for key, pos in pairs(hudPositions) do
+            if type(pos) == "table"
+                and finiteNumber(pos.x) ~= nil
+                and finiteNumber(pos.y) ~= nil then
+                out[key] = { x = pos.x, y = pos.y }
+            end
+        end
+        return out
+    end
+
+    local function applyHudValues(hud)
+        if type(hud) ~= "table" then
+            return
+        end
+        for key, pos in pairs(hud) do
+            if type(key) == "string"
+                and type(pos) == "table"
+                and finiteNumber(pos.x) ~= nil
+                and finiteNumber(pos.y) ~= nil then
+                hudPositions[key] = {
+                    x = math.floor(finiteNumber(pos.x)),
+                    y = math.floor(finiteNumber(pos.y)),
+                }
+            end
+        end
+        for key, frame in pairs(hudFrames) do
+            if frame and frame.Parent then
+                placeHud(key, frame)
+            end
+        end
+    end
+
+    local function collectConfigData()
+        return {
+            version = CONFIG_VERSION,
+            flags = collectFlagValues(),
+            hud = collectHudValues(),
+            scale = currentScale,
+        }
+    end
+
+    local function applyConfigData(migrated)
+        applyConfigFlags(migrated.flags or {})
+        if migrated.scale ~= nil then
+            currentScale = math.clamp(migrated.scale, 0.5, 1.5)
+            uiScale.Scale = currentScale
+        end
+        applyHudValues(migrated.hud)
+    end
+
     -- Saves every registered flag to XELIB/<name>.json via the executor
     -- file API. Returns false when no file API is available (Studio).
     function Window:SaveConfig(name)
@@ -5167,7 +6375,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 env.MakeFolder(CONFIG_FOLDER)
             end
         end)
-        local data = { version = CONFIG_VERSION, flags = collectFlagValues() }
+        local data = collectConfigData()
         local ok, saved = pcall(env.WriteFile, configPath(name), encodeJSON(data))
         return ok and saved == true
     end
@@ -5192,7 +6400,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         if not migrated then
             return false
         end
-        applyConfigFlags(migrated.flags)
+        applyConfigData(migrated)
         return true
     end
 
@@ -5209,8 +6417,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         if Window._destroyed then
             return nil
         end
-        local data = { version = CONFIG_VERSION, flags = collectFlagValues() }
-        return encodeJSON(data)
+        return encodeJSON(collectConfigData())
     end
 
     -- Applies flags from a JSON string made by ExportConfig or SaveConfig.
@@ -5222,8 +6429,90 @@ function XELIB:MakeWindow(config: WindowConfig?)
         if not migrated then
             return false
         end
-        applyConfigFlags(migrated.flags)
+        applyConfigData(migrated)
         return true
+    end
+
+    -- Puts every flag back to the value it had when it was registered.
+    function Window:ResetToDefaults()
+        if Window._destroyed then
+            return 0
+        end
+        local restored = 0
+        for _, entry in pairs(flags) do
+            if entry.initial ~= nil and applyFlagValue(entry, entry.initial) then
+                restored = restored + 1
+            end
+        end
+        return restored
+    end
+
+    local function readAutoloadMap()
+        if type(env.ReadFile) ~= "function" then
+            return {}
+        end
+        if type(env.IsFile) == "function" then
+            local okFile, exists = pcall(env.IsFile, AUTOLOAD_FILE)
+            if not okFile or exists ~= true then
+                return {}
+            end
+        end
+        local ok, content = pcall(env.ReadFile, AUTOLOAD_FILE)
+        if not ok or type(content) ~= "string" then
+            return {}
+        end
+        local decoded = decodeJSON(content)
+        if type(decoded) ~= "table" then
+            return {}
+        end
+        return decoded
+    end
+
+    local function writeAutoloadMap(map)
+        if type(env.WriteFile) ~= "function" then
+            return false
+        end
+        pcall(function()
+            if type(env.MakeFolder) == "function" then
+                env.MakeFolder(CONFIG_FOLDER)
+            end
+        end)
+        local ok, saved = pcall(env.WriteFile, AUTOLOAD_FILE, encodeJSON(map))
+        return ok and saved == true
+    end
+
+    local function currentPlaceKey()
+        local ok, placeId = pcall(function()
+            return tostring(game.PlaceId)
+        end)
+        return ok and placeId or "0"
+    end
+
+    -- Turns auto-load on or off for this place. The saved name is loaded
+    -- by the next MakeWindow call in the same place.
+    function Window:SetAutoload(enabled, name)
+        if Window._destroyed then
+            return false
+        end
+        local place = currentPlaceKey()
+        local map = readAutoloadMap()
+        if enabled == false or enabled == nil then
+            map[place] = nil
+        elseif type(enabled) == "string" then
+            map[place] = enabled
+        else
+            map[place] = tostring(name or "default")
+        end
+        return writeAutoloadMap(map)
+    end
+
+    function Window:GetAutoload()
+        local map = readAutoloadMap()
+        local value = map[currentPlaceKey()]
+        if type(value) == "string" and value ~= "" then
+            return value
+        end
+        return nil
     end
 
     -- Lists saved config names in XELIB/ when the executor has listfiles.
@@ -5239,13 +6528,111 @@ function XELIB:MakeWindow(config: WindowConfig?)
         for _, path in ipairs(files) do
             if type(path) == "string" then
                 local fileName = path:match("([^/\\]+)%.json$")
-                if fileName then
+                if fileName and fileName ~= "autoload" then
                     table.insert(names, fileName)
                 end
             end
         end
         table.sort(names)
         return names
+    end
+
+    -- Adds a ready-made config section to any tab or column. It provides a
+    -- name input, saved list, Save/Load/Delete, Reset and an Autoload toggle.
+    function Window:BuildConfigManager(parent)
+        if Window._destroyed or type(parent) ~= "table" then
+            return nil
+        end
+        local nameInput = parent:AddInput(
+            "Config name",
+            "default",
+            nil,
+            "Name used for save, load and delete"
+        )
+        local function configList()
+            local list = Window:GetConfigs()
+            if #list == 0 then
+                list = { "default" }
+            end
+            return list
+        end
+        local savedDropdown = parent:AddDropdown(
+            "Saved configs",
+            configList(),
+            function(value)
+                if type(value) == "string"
+                    and value ~= ""
+                    and type(nameInput.Set) == "function" then
+                    nameInput:Set(value, true)
+                end
+            end,
+            "Pick a saved name to put it in the name box"
+        )
+        local function refreshList()
+            if type(savedDropdown.SetOptions) == "function" then
+                savedDropdown:SetOptions(configList(), true)
+            end
+        end
+        local function currentName()
+            local name = tostring(nameInput:Get() or "")
+            if name == "" then
+                return "default"
+            end
+            return name
+        end
+        parent:AddButton("Save config", function()
+            local name = currentName()
+            if Window:SaveConfig(name) then
+                refreshList()
+                Window:Notify({
+                    Title = "Config saved",
+                    Text = name,
+                    Type = "success",
+                    Duration = 2,
+                })
+            else
+                Window:Notify({
+                    Title = "Save failed",
+                    Text = "No file API is available",
+                    Type = "error",
+                    Duration = 2,
+                })
+            end
+        end, "Write the current values to XELIB/", "primary")
+        parent:AddButton("Load config", function()
+            local name = currentName()
+            if Window:LoadConfig(name) then
+                Window:Notify({
+                    Title = "Config loaded",
+                    Text = name,
+                    Type = "success",
+                    Duration = 2,
+                })
+            else
+                Window:Notify({
+                    Title = "Load failed",
+                    Text = "File not found or bad data",
+                    Type = "error",
+                    Duration = 2,
+                })
+            end
+        end, "Apply a saved config without firing callbacks")
+        parent:AddButton("Delete config", function()
+            Window:DeleteConfig(currentName())
+            refreshList()
+        end, "Remove XELIB/<name>.json")
+        parent:AddButton("Reset to defaults", function()
+            Window:ResetToDefaults()
+        end, "Put every control back to its default value")
+        parent:AddToggle(
+            "Autoload this config",
+            Window:GetAutoload() ~= nil,
+            function(enabled)
+                Window:SetAutoload(enabled == true, currentName())
+            end,
+            "Load this config on start in this place"
+        )
+        return { Name = nameInput, Configs = savedDropdown }
     end
 
     function Window:SetTheme(newTheme)
@@ -5289,6 +6676,58 @@ function XELIB:MakeWindow(config: WindowConfig?)
         return copy
     end
 
+    -- Theme export uses hex strings, so the JSON is easy to share and edit.
+    function Window:ExportTheme()
+        local out = {}
+        for key, value in pairs(theme) do
+            if typeof(value) == "Color3" then
+                out[key] = colorToHex(value)
+            end
+        end
+        return encodeJSON(out)
+    end
+
+    function Window:ImportTheme(text)
+        local decoded = decodeJSON(text)
+        if type(decoded) ~= "table" then
+            return false
+        end
+        local incoming = {}
+        local count = 0
+        for key, value in pairs(decoded) do
+            if DEFAULT_THEME[key] ~= nil then
+                local color = nil
+                if typeof(value) == "Color3" then
+                    color = value
+                elseif type(value) == "string" then
+                    color = hexToColor(value)
+                end
+                if color then
+                    incoming[key] = color
+                    count = count + 1
+                end
+            end
+        end
+        if count == 0 then
+            return false
+        end
+        Window:SetTheme(incoming)
+        return true
+    end
+
+    -- Registers a function that runs inside Destroy(), before the gui is
+    -- removed. Use it to stop your own loops and restore camera or FOV.
+    function Window:OnUnload(fn)
+        if type(fn) ~= "function" then
+            return
+        end
+        if Window._destroyed then
+            pcall(fn)
+            return
+        end
+        table.insert(unloadHooks, fn)
+    end
+
     function Window:SetToggleKey(key)
         if typeof(key) == "EnumItem" then
             toggleKey = key
@@ -5298,12 +6737,27 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
     end
 
+-- module: core/lifecycle.lua
     function Window:Destroy()
         if Window._destroyed then
             return
         end
         Window._destroyed = true
         introCancelled = true
+
+        -- Run user unload hooks first so they can stop loops and restore
+        -- camera settings while the window is still valid.
+        local hooks = {}
+        for index, fn in ipairs(unloadHooks) do
+            hooks[index] = fn
+        end
+        table.clear(unloadHooks)
+        for _, fn in ipairs(hooks) do
+            local ok, err = pcall(fn)
+            if not ok then
+                warn("[XELIB] unload hook error: " .. tostring(err))
+            end
+        end
 
         closePopovers()
         cancelKeyCaptures()
@@ -5376,6 +6830,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     end
 
     Window.Close = Window.Destroy
+    Window.Unload = Window.Destroy
 
     addConn(closeButton.MouseButton1Click:Connect(function()
         Window:Destroy()
@@ -5414,7 +6869,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end))
     end
 
-    local stopDrag = makeDraggable(main, header, screenGui, Window._connections)
+    local stopDrag = makeDraggable(
+        main,
+        header,
+        screenGui,
+        Window._connections,
+        dragHandle()
+    )
     if stopDrag then
         table.insert(dragStops, stopDrag)
     end
@@ -5430,7 +6891,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             BorderSizePixel = 0,
             Text = "",
             AutoButtonColor = false,
-            ZIndex = 700,
+            ZIndex = LAYERS.HUD - 100,
         }, screenGui)
         addCorner(toggleButton, isMobile and 999 or 10)
         local toggleStroke = addStroke(toggleButton, theme.Stroke, 1, 0.1)
@@ -5445,7 +6906,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Position = UDim2.fromOffset(iconOffset, iconOffset),
                 Size = UDim2.fromOffset(iconSize, iconSize),
                 Image = iconImage,
-                ZIndex = 702,
+                ZIndex = LAYERS.HUD - 98,
             }, toggleButton)
         elseif isMobile then
             for index = 1, 3 do
@@ -5455,7 +6916,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     Size = UDim2.fromOffset(16, 2),
                     BackgroundColor3 = theme.Text,
                     BorderSizePixel = 0,
-                    ZIndex = 702,
+                    ZIndex = LAYERS.HUD - 98,
                 }, toggleButton))
             end
         else
@@ -5465,7 +6926,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     Size = UDim2.fromOffset(14, 1),
                     BackgroundColor3 = theme.Text,
                     BorderSizePixel = 0,
-                    ZIndex = 702,
+                    ZIndex = LAYERS.HUD - 98,
                 }, toggleButton))
             end
         end
@@ -5491,6 +6952,23 @@ function XELIB:MakeWindow(config: WindowConfig?)
         addConn(toggleButton.MouseButton1Click:Connect(function()
             Window:Toggle()
         end))
+
+        -- The toggle button can be dragged. Its position is saved in configs
+        -- together with the other HUD positions.
+        placeHud("toggle", toggleButton)
+        local stopToggleDrag = makeDraggable(
+            toggleButton,
+            toggleButton,
+            screenGui,
+            Window._connections,
+            dragHandle(),
+            function()
+                saveHudPosition("toggle", toggleButton)
+            end
+        )
+        if stopToggleDrag then
+            table.insert(dragStops, stopToggleDrag)
+        end
 
         singleton.Toggle = toggleButton
     end
@@ -5532,9 +7010,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
     end))
 
     addConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        applyFilter(tabs[activeTabId], searchBox.Text)
+        refreshSearch()
     end))
 
+-- module: hud/keybind_hud.lua
     -- Floating keybind list (HUD).
     local keybindHud = nil
     local keybindHudRows = nil
@@ -5551,7 +7030,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             BackgroundColor3 = theme.Surface,
             BorderSizePixel = 0,
             Visible = false,
-            ZIndex = 1500,
+            ZIndex = LAYERS.HUD + 1,
         }, screenGui)
         table.insert(ownedInstances, keybindHud)
         addCorner(keybindHud, 8)
@@ -5581,6 +7060,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
             stroke.Color = active.Stroke
             refreshKeybindHud()
         end)
+
+        -- Draggable HUD. The position is restored from configs.
+        placeHud("keybindList", keybindHud)
+        local stopHudDrag = makeDraggable(
+            keybindHud,
+            keybindHud,
+            screenGui,
+            Window._connections,
+            dragHandle(),
+            function()
+                saveHudPosition("keybindList", keybindHud)
+            end
+        )
+        if stopHudDrag then
+            table.insert(dragStops, stopHudDrag)
+        end
     end
 
     refreshKeybindHud = function()
@@ -5594,10 +7089,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
         for index, item in ipairs(keybindList) do
             local key = item.getKey()
-            local keyName = "None"
-            if typeof(key) == "EnumItem" and key ~= Enum.KeyCode.Unknown then
-                keyName = key.Name
-            end
+            local keyName = keybindKeyName(key)
             local isActive = type(item.getActive) == "function"
                 and item.getActive() == true
             create("TextLabel", {
@@ -5642,6 +7134,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
     end
 
+-- module: hud/watermark.lua
     -- Corner watermark with FPS and ping.
     local watermarkFrame = nil
     local watermarkLabel = nil
@@ -5660,7 +7153,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             BackgroundColor3 = theme.Surface,
             BorderSizePixel = 0,
             Visible = false,
-            ZIndex = 1400,
+            ZIndex = LAYERS.HUD,
         }, screenGui)
         table.insert(ownedInstances, watermarkFrame)
         addCorner(watermarkFrame, 13)
@@ -5679,13 +7172,28 @@ function XELIB:MakeWindow(config: WindowConfig?)
             TextColor3 = theme.Muted,
             TextXAlignment = Enum.TextXAlignment.Center,
             TextYAlignment = Enum.TextYAlignment.Center,
-            ZIndex = 1401,
+            ZIndex = LAYERS.HUD + 1,
         }, watermarkFrame)
         bindTheme(function(active)
             watermarkFrame.BackgroundColor3 = active.Surface
             stroke.Color = active.Stroke
             watermarkLabel.TextColor3 = active.Text
         end)
+
+        placeHud("watermark", watermarkFrame)
+        local stopWatermarkDrag = makeDraggable(
+            watermarkFrame,
+            watermarkFrame,
+            screenGui,
+            Window._connections,
+            dragHandle(),
+            function()
+                saveHudPosition("watermark", watermarkFrame)
+            end
+        )
+        if stopWatermarkDrag then
+            table.insert(dragStops, stopWatermarkDrag)
+        end
         local frames = 0
         local elapsed = 0
         table.insert(Window._connections, RunService.Heartbeat:Connect(function(dt)
@@ -5719,18 +7227,158 @@ function XELIB:MakeWindow(config: WindowConfig?)
         watermarkFrame.Visible = enabled == true
     end
 
+-- module: hud/arraylist.lua
+    -- Simple floating list for target, spectator or player info rows.
+    function Window:CreateArrayList(name)
+        if Window._destroyed then
+            return nil
+        end
+        local listName = tostring(name or "arrayList")
+        local posKey = "arrayList_" .. listName
+        local frame = create("Frame", {
+            Name = "ArrayList_" .. listName,
+            Position = UDim2.fromOffset(16, 240),
+            Size = UDim2.fromOffset(170, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundColor3 = theme.Surface,
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            Visible = false,
+            ZIndex = LAYERS.HUD + 2,
+        }, screenGui)
+        table.insert(ownedInstances, frame)
+        addCorner(frame, 8)
+        local stroke = addStroke(frame, theme.Stroke, 1, 0.2)
+        create("UIPadding", {
+            PaddingTop = UDim.new(0, 6),
+            PaddingBottom = UDim.new(0, 6),
+            PaddingLeft = UDim.new(0, 8),
+            PaddingRight = UDim.new(0, 8),
+        }, frame)
+        create("UIListLayout", {
+            Padding = UDim.new(0, 3),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, frame)
+
+        local entries = {}
+        local nextId = 0
+        local api = { Instance = frame, Visible = true }
+
+        bindTheme(function(active)
+            frame.BackgroundColor3 = active.Surface
+            stroke.Color = active.Stroke
+            for _, entry in pairs(entries) do
+                if entry.label.Parent then
+                    entry.label.TextColor3 = active.Text
+                end
+            end
+        end)
+
+        function api:Add(text)
+            nextId = nextId + 1
+            local id = nextId
+            local label = create("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 15),
+                BackgroundTransparency = 1,
+                Font = FONT_MEDIUM,
+                Text = tostring(text or ""),
+                TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextColor3 = theme.Text,
+                LayoutOrder = id,
+                ZIndex = LAYERS.HUD + 3,
+            }, frame)
+            entries[id] = { label = label }
+            frame.Visible = api.Visible == true
+            return id
+        end
+
+        function api:Set(id, text)
+            local entry = entries[id]
+            if entry and entry.label.Parent then
+                entry.label.Text = tostring(text or "")
+            end
+        end
+
+        function api:Remove(id)
+            local entry = entries[id]
+            if entry then
+                if entry.label.Parent then
+                    entry.label:Destroy()
+                end
+                entries[id] = nil
+            end
+            if next(entries) == nil then
+                frame.Visible = false
+            end
+        end
+
+        function api:Clear()
+            for _, entry in pairs(entries) do
+                if entry.label.Parent then
+                    entry.label:Destroy()
+                end
+            end
+            table.clear(entries)
+            frame.Visible = false
+        end
+
+        function api:SetVisible(visible)
+            api.Visible = visible == true
+            frame.Visible = api.Visible and next(entries) ~= nil
+        end
+
+        function api:Destroy()
+            if frame.Parent then
+                frame:Destroy()
+            end
+            hudFrames[posKey] = nil
+        end
+
+        placeHud(posKey, frame)
+        local stopListDrag = makeDraggable(
+            frame,
+            frame,
+            screenGui,
+            Window._connections,
+            dragHandle(),
+            function()
+                saveHudPosition(posKey, frame)
+            end
+        )
+        if stopListDrag then
+            table.insert(dragStops, stopListDrag)
+        end
+        return api
+    end
+
+-- module: core/startup.lua
     if config.Watermark then
         Window:SetWatermark(true)
     end
     if config.KeybindList == true then
         Window:SetKeybindList(true)
     end
+    if finiteNumber(config.Scale) ~= nil then
+        Window:SetScale(config.Scale)
+    end
     if type(config.Config) == "string" and config.Config ~= "" then
         Window:LoadConfig(config.Config)
     end
+    if config.Autoload then
+        Window:SetAutoload(
+            true,
+            type(config.Autoload) == "string" and config.Autoload or "default"
+        )
+    end
+    local autoloadName = Window:GetAutoload()
+    if autoloadName then
+        Window:LoadConfig(autoloadName)
+    end
 
     uiScale.Scale = 0.97
-    safeTween(uiScale, ANIM.Normal, { Scale = 1 })
+    safeTween(uiScale, ANIM.Normal, { Scale = currentScale })
 
     Window._destroyHook = function()
         Window:Destroy()
@@ -5741,7 +7389,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
 end
 
 
--- module: init
+-- module: core/init.lua
 local function Create(config: WindowConfig?)
     return XELIB:MakeWindow(config)
 end
@@ -5768,9 +7416,14 @@ XELIB._test = {
     decodeJSON = decodeJSON,
     mergeTheme = mergeTheme,
     normalizeKeybindMode = normalizeKeybindMode,
+    resolveKeybindKey = resolveKeybindKey,
+    keybindKeyName = keybindKeyName,
+    inputMatchesKey = inputMatchesKey,
     colorToHex = colorToHex,
     hexToColor = hexToColor,
+    parseHexColor = parseHexColor,
     resolveEnvironment = resolveEnvironment,
+    layers = LAYERS,
 }
 
 return XELIB
