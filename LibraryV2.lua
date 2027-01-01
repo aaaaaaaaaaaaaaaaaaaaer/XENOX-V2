@@ -18,17 +18,25 @@ export type Theme = {
 export type ControlHandle = {
     Set: (self: any, value: any, silent: boolean?) -> any,
     Get: (self: any) -> any,
-    IsSelected: ((self: any, value: any) -> boolean)?,
-    GetSelected: ((self: any) -> { string })?,
-    SetOptions: ((self: any, list: { string }, silent: boolean?) -> ())?,
-    Open: (self: any) -> (),
-    Close: (self: any) -> (),
-    Multi: boolean?,
     Row: Instance,
     SetVisible: (self: any, visible: boolean) -> any,
     Show: (self: any) -> any,
     Hide: (self: any) -> any,
 }
+
+export type DropdownHandle = ControlHandle & {
+    Set: (self: any, value: any, silent: boolean?) -> any,
+    Get: (self: any) -> any,
+    IsSelected: (self: any, value: string) -> boolean,
+    GetSelected: (self: any) -> { string },
+    SetOptions: (self: any, list: { string }, silent: boolean?) -> (),
+    Open: (self: any) -> (),
+    Close: (self: any) -> (),
+    Multi: boolean,
+}
+
+export type ToggleStateLabels = string | { On: string?, Off: string? }
+export type ValueFormat = (number) -> string
 
 export type Tab = {
     page: ScrollingFrame,
@@ -43,9 +51,9 @@ export type Tab = {
     AddLabel: (self: any, text: string) -> Instance,
     AddParagraph: (self: any, text: string, content: string?) -> Instance,
     AddButton: (self: any, text: string, callback: (() -> ())?, description: string?, style: string?) -> Instance,
-    AddToggle: (self: any, text: string, default: boolean?, callback: ((boolean) -> ())?, description: string?, stateLabels: any?) -> ControlHandle,
-    AddSlider: (self: any, text: string, min: number?, max: number?, default: number?, callback: ((number) -> ())?, description: string?, step: number?, format: any?) -> ControlHandle,
-    AddDropdown: (self: any, text: string, options: { string }, callback: ((any) -> ())?, description: string?, multiSelect: (boolean | { Multi: boolean })?) -> ControlHandle,
+    AddToggle: (self: any, text: string, default: boolean?, callback: ((boolean) -> ())?, description: string?, stateLabels: ToggleStateLabels?) -> ControlHandle,
+    AddSlider: (self: any, text: string, min: number?, max: number?, default: number?, callback: ((number) -> ())?, description: string?, step: number?, format: ValueFormat?) -> ControlHandle,
+    AddDropdown: (self: any, text: string, options: { string }, callback: ((any) -> ())?, description: string?, multiSelect: (boolean | { Multi: boolean })?) -> DropdownHandle,
     AddInput: (self: any, text: string, default: string?, callback: ((string, boolean?) -> ())?, description: string?) -> ControlHandle,
     AddKeybind: (self: any, text: string, defaultKey: (EnumItem | string)?, callback: ((EnumItem) -> ())?, description: string?) -> ControlHandle,
     AddColorPicker: (self: any, text: string, defaultColor: Color3?, callback: ((Color3) -> ())?, description: string?) -> ControlHandle,
@@ -86,18 +94,31 @@ local GuiService = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = nil
-if LocalPlayer then
-    PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-end
 
+-- Always read PlayerGui fresh. A respawn replaces the PlayerGui object,
+-- so a cached reference can point to a destroyed instance.
 local function getPlayerGui()
-    if PlayerGui and PlayerGui.Parent then
-        return PlayerGui
+    if not LocalPlayer or not LocalPlayer.Parent then
+        LocalPlayer = Players.LocalPlayer
     end
-    if LocalPlayer and LocalPlayer.Parent then
-        PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not LocalPlayer then
+        return nil
     end
-    return PlayerGui
+    local existing = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if existing then
+        PlayerGui = existing
+        return existing
+    end
+    -- PlayerGui may not exist yet right after a respawn. Wait a short time.
+    local ok, waited = pcall(function()
+        return LocalPlayer:WaitForChild("PlayerGui", 1)
+    end)
+    if ok and waited then
+        PlayerGui = waited
+        return waited
+    end
+    PlayerGui = nil
+    return nil
 end
 
 local HEADER_HEIGHT = 54
@@ -161,10 +182,15 @@ local function roundTo(value, step)
     if value == nil then
         return nil
     end
-    if type(step) ~= "number" or step <= 0 or step ~= step or step == math.huge then
+    -- Reject negative, non-finite and tiny (subnormal) steps.
+    if type(step) ~= "number" or step ~= step or step == math.huge
+        or step < 1e-9 then
         return value
     end
     local result = math.floor(value / step + 0.5) * step
+    if result ~= result or result == math.huge or result == -math.huge then
+        return value
+    end
     -- Clean floating point drift such as 0.30000000000000004.
     return tonumber(string.format("%.12g", result))
 end
@@ -199,13 +225,47 @@ local function shiftColor(color, amount)
 end
 
 -- Executor globals this library looks up: getgenv, gethui, protectgui,
--- protect_gui and syn (with syn.protect_gui). getfenv is not touched, so
--- the library does not read shared script environments.
+-- protect_gui and syn (with syn.protect_gui). getfenv is not touched.
+-- Lookup order: the direct global, then the getgenv() table, then _G.
+local DIRECT_GLOBAL_GETTERS = {
+    getgenv = function()
+        return getgenv
+    end,
+    gethui = function()
+        return gethui
+    end,
+    syn = function()
+        return syn
+    end,
+    protectgui = function()
+        return protectgui
+    end,
+    protect_gui = function()
+        return protect_gui
+    end,
+}
+
 local function readExecutorGlobal(name)
-    local ok, value = pcall(function()
+    local getter = DIRECT_GLOBAL_GETTERS[name]
+    if getter then
+        local ok, value = pcall(getter)
+        if ok and value ~= nil then
+            return value
+        end
+    end
+
+    local okGenv, genvFn = pcall(DIRECT_GLOBAL_GETTERS.getgenv)
+    if okGenv and type(genvFn) == "function" then
+        local okEnv, env = pcall(genvFn)
+        if okEnv and type(env) == "table" and env[name] ~= nil then
+            return env[name]
+        end
+    end
+
+    local okGlobal, value = pcall(function()
         return _G[name]
     end)
-    if ok and value ~= nil then
+    if okGlobal and value ~= nil then
         return value
     end
     return nil
@@ -261,35 +321,22 @@ end
 
 XELIB.Environment = Environment
 
-local function getSafeParent(env)
-    env = env or Environment
-    local hui = type(env.GetHui) == "function" and env.GetHui() or nil
-    if hui then
-        return hui, "executor"
-    end
-    local playerGui = getPlayerGui()
-    if playerGui and playerGui.Parent then
-        return playerGui, "playerGui"
-    end
-    local okCore, core = pcall(function()
-        return CoreGui
-    end)
-    if okCore and core then
-        return core, "coreGui"
-    end
-    return nil, nil
-end
-
--- Parents a gui into the first container that accepts it: the executor
--- container first, then PlayerGui (Studio), then CoreGui.
--- Returns true when the gui got a parent and false when every container failed.
+-- Parents a gui into the first container that accepts it:
+-- the executor container (gethui) first, then PlayerGui.
+-- CoreGui is only a candidate in Studio or when an executor is present,
+-- because client scripts cannot parent into CoreGui on modern Roblox.
+-- Warns and returns false when no container accepts the gui.
 local function attachGui(gui, env)
     env = env or Environment
     local hui = type(env.GetHui) == "function" and env.GetHui() or nil
     local playerGui = getPlayerGui()
-    local okCore, core = pcall(function()
-        return CoreGui
+
+    local isStudio = false
+    pcall(function()
+        isStudio = RunService:IsStudio()
     end)
+    local hasExecutor = hui ~= nil
+        or (type(env.GetGenv) == "function" and env.GetGenv() ~= nil)
 
     local candidates = {}
     if hui then
@@ -298,8 +345,13 @@ local function attachGui(gui, env)
     if playerGui then
         table.insert(candidates, playerGui)
     end
-    if okCore and core then
-        table.insert(candidates, core)
+    if isStudio or hasExecutor then
+        local okCore, core = pcall(function()
+            return CoreGui
+        end)
+        if okCore and core then
+            table.insert(candidates, core)
+        end
     end
 
     for _, parent in ipairs(candidates) do
@@ -310,6 +362,13 @@ local function attachGui(gui, env)
             return true
         end
     end
+
+    warn(
+        "[XELIB] attachGui failed: no container accepted the ScreenGui"
+            .. " (PlayerGui=" .. tostring(playerGui ~= nil)
+            .. ", executor=" .. tostring(hasExecutor)
+            .. ", studio=" .. tostring(isStudio) .. ")"
+    )
     return false
 end
 
@@ -369,6 +428,37 @@ local function addStroke(object, color, thickness, transparency)
     return stroke
 end
 
+-- Active tweens are recorded on the active window. Destroy() cancels
+-- them before the gui is removed.
+local function trackTween(tween)
+    local window = XELIB.ActiveWindow
+    local list = window and window._tweens
+    if not list then
+        return
+    end
+    table.insert(list, tween)
+
+    -- Drop finished tweens now and then so the list stays small.
+    if #list > 256 then
+        local kept = {}
+        for _, item in ipairs(list) do
+            local finished = false
+            pcall(function()
+                local state = item.PlaybackState
+                finished = state == Enum.PlaybackState.Completed
+                    or state == Enum.PlaybackState.Cancelled
+            end)
+            if not finished then
+                table.insert(kept, item)
+            end
+        end
+        table.clear(list)
+        for _, item in ipairs(kept) do
+            table.insert(list, item)
+        end
+    end
+end
+
 local function safeTween(object, info, properties)
     if not object or not object.Parent then
         return nil
@@ -377,6 +467,7 @@ local function safeTween(object, info, properties)
         return TweenService:Create(object, info, properties)
     end)
     if ok and tween then
+        trackTween(tween)
         pcall(function()
             tween:Play()
         end)
@@ -394,23 +485,67 @@ local function colorToHex(color)
     )
 end
 
--- Bounding-box check. It does not account for rotation or for
--- ClipsDescendants on parent frames.
-local function isInside(object, point)
-    if not object or not object.Parent or not object.Visible then
-        return false
-    end
-    local position = object.AbsolutePosition
-    local size = object.AbsoluteSize
+local function pointInRect(position, size, point)
     return point.X >= position.X and point.X <= position.X + size.X
         and point.Y >= position.Y and point.Y <= position.Y + size.Y
 end
 
+-- Hit test for GuiObjects. The object and its GuiObject ancestors must be
+-- visible, and the point must be inside every clipping ancestor
+-- (ClipsDescendants = true), such as a scrolled page. Rotation is not
+-- accounted for.
+local function isInside(object, point)
+    if not object or not object.Parent then
+        return false
+    end
+
+    local current = object
+    while current do
+        if current:IsA("GuiObject") and current.Visible == false then
+            return false
+        end
+        current = current.Parent
+    end
+
+    if not pointInRect(object.AbsolutePosition, object.AbsoluteSize, point) then
+        return false
+    end
+
+    local ancestor = object.Parent
+    while ancestor do
+        if ancestor:IsA("GuiObject") and ancestor.ClipsDescendants then
+            if not pointInRect(ancestor.AbsolutePosition, ancestor.AbsoluteSize, point) then
+                return false
+            end
+        end
+        ancestor = ancestor.Parent
+    end
+    return true
+end
+
 -- Bounded cache for text measurements. The same text, font, size and
 -- width returns the cached result without a new params instance.
+-- When the cache is full, only the oldest entry is evicted (FIFO), so
+-- active UI strings stay cached.
 local TEXT_BOUNDS_CACHE = {}
+local TEXT_BOUNDS_ORDER = {}
+local TEXT_BOUNDS_NEXT = 1
 local TEXT_BOUNDS_CACHE_LIMIT = 256
-local TEXT_BOUNDS_CACHE_SIZE = 0
+
+local function storeTextBounds(key, value)
+    if TEXT_BOUNDS_CACHE[key] == nil then
+        if #TEXT_BOUNDS_ORDER >= TEXT_BOUNDS_CACHE_LIMIT then
+            -- Ring buffer: overwrite the oldest key and drop its value.
+            local oldest = TEXT_BOUNDS_ORDER[TEXT_BOUNDS_NEXT]
+            TEXT_BOUNDS_CACHE[oldest] = nil
+            TEXT_BOUNDS_ORDER[TEXT_BOUNDS_NEXT] = key
+            TEXT_BOUNDS_NEXT = (TEXT_BOUNDS_NEXT % TEXT_BOUNDS_CACHE_LIMIT) + 1
+        else
+            table.insert(TEXT_BOUNDS_ORDER, key)
+        end
+    end
+    TEXT_BOUNDS_CACHE[key] = value
+end
 
 local function measureText(text, font, textSize, width)
     local plain = tostring(text)
@@ -441,12 +576,7 @@ local function measureText(text, font, textSize, width)
         )
     end
 
-    if TEXT_BOUNDS_CACHE_SIZE >= TEXT_BOUNDS_CACHE_LIMIT then
-        table.clear(TEXT_BOUNDS_CACHE)
-        TEXT_BOUNDS_CACHE_SIZE = 0
-    end
-    TEXT_BOUNDS_CACHE[key] = result
-    TEXT_BOUNDS_CACHE_SIZE = TEXT_BOUNDS_CACHE_SIZE + 1
+    storeTextBounds(key, result)
     return result
 end
 
@@ -564,6 +694,9 @@ local function makeDraggable(frame, handle, gui, connections)
             stopDragging()
         end
     end))
+
+    -- The window calls this in Destroy() to release a drag in progress.
+    return stopDragging
 end
 
 function XELIB:MakeWindow(config: WindowConfig?)
@@ -595,6 +728,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local Window = {}
     setmetatable(Window, { __index = XELIB })
     Window._connections = {}
+    Window._tweens = {}
     Window._destroyed = false
 
     -- Maid-style connection tracking. Every connection added here is
@@ -658,6 +792,20 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local ownedInstances = {}
     local resizeListeners = {}
     local keyCaptureCount = 0
+    local keyCaptureCancels = {}
+    local dragStops = {}
+
+    -- Ends any keybind capture in progress (window hide or Destroy).
+    local function cancelKeyCaptures()
+        local pending = {}
+        for index, finish in ipairs(keyCaptureCancels) do
+            pending[index] = finish
+        end
+        table.clear(keyCaptureCancels)
+        for _, finish in ipairs(pending) do
+            pcall(finish)
+        end
+    end
 
     local screenGui = nil
     local toggleButton = nil
@@ -2825,6 +2973,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
                 local connection
                 local finished = false
+                local cancelEntry = nil
 
                 local function finish(newKey)
                     if finished then
@@ -2833,6 +2982,15 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     finished = true
                     listening = false
                     keyCaptureCount = math.max(0, keyCaptureCount - 1)
+                    if cancelEntry then
+                        for index, item in ipairs(keyCaptureCancels) do
+                            if item == cancelEntry then
+                                table.remove(keyCaptureCancels, index)
+                                break
+                            end
+                        end
+                        cancelEntry = nil
+                    end
                     if connection then
                         pcall(function()
                             connection:Disconnect()
@@ -2861,6 +3019,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         fireCallback(callback, newKey)
                     end
                 end
+
+                cancelEntry = function()
+                    finish(nil)
+                end
+                table.insert(keyCaptureCancels, cancelEntry)
 
                 connection = UserInputService.InputBegan:Connect(function(input, processed)
                     if processed then
@@ -3440,6 +3603,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             safeTween(uiScale, ANIM.Normal, { Scale = 1 })
         else
             closePopovers()
+            cancelKeyCaptures()
             if toggleButton then
                 toggleButton.Visible = true
             end
@@ -3532,6 +3696,19 @@ function XELIB:MakeWindow(config: WindowConfig?)
         Window._destroyed = true
 
         closePopovers()
+        cancelKeyCaptures()
+        for _, stop in ipairs(dragStops) do
+            pcall(stop)
+        end
+        table.clear(dragStops)
+
+        for _, tween in ipairs(Window._tweens) do
+            pcall(function()
+                tween:Cancel()
+            end)
+        end
+        table.clear(Window._tweens)
+
         for _, connection in ipairs(Window._connections) do
             pcall(function()
                 connection:Disconnect()
@@ -3624,7 +3801,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end))
     end
 
-    makeDraggable(main, header, screenGui, Window._connections)
+    local stopDrag = makeDraggable(main, header, screenGui, Window._connections)
+    if stopDrag then
+        table.insert(dragStops, stopDrag)
+    end
 
     if isMobile or UserInputService.TouchEnabled or UserInputService.GamepadEnabled or config.Toggle == true then
         local toggleSize = isMobile and 38 or 40
