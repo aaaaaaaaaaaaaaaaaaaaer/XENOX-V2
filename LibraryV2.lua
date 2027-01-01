@@ -1,4 +1,4 @@
-local INCLUDE_TEST_API = true
+local INCLUDE_TEST_API = false
 --!nonstrict
 -- Gradual type aliases for editor checking. They do not change runtime behavior.
 -- Use --!strict in your own scripts when calling this library.
@@ -1498,7 +1498,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local keyCaptureCancels = {}
     local dragStops = {}
     local flags = {}
-    local changeListeners = {}
+    -- Weak registry of dependency boxes. Abandoned boxes are collected
+    -- by the garbage collector instead of leaking closures.
+    local dependencyBoxes = setmetatable({}, { __mode = "k" })
+    local keybindEntries = {}
     local keybindList = {}
     local unloadHooks = {}
     local hudPositions = {}
@@ -1606,8 +1609,21 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
     -- Called by every control setter. Dependency boxes listen here.
     local function emitChange(handle)
-        for _, listener in ipairs(changeListeners) do
-            pcall(listener, handle)
+        for box, _ in pairs(dependencyBoxes) do
+            if not (type(box) == "table" and box._destroyed == true) then
+                local depends = false
+                if type(box._dependencies) == "table" then
+                    for _, dependency in ipairs(box._dependencies) do
+                        if dependency.handle == handle then
+                            depends = true
+                            break
+                        end
+                    end
+                end
+                if depends and type(box._evaluate) == "function" then
+                    pcall(box._evaluate)
+                end
+            end
         end
     end
 
@@ -3205,15 +3221,6 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 return true
             end
 
-            local function defaultCallback(_, state)
-                if state == false then
-                    return
-                end
-                if type(handle.Get) == "function" and type(handle.Set) == "function" then
-                    handle:Set(handle:Get() ~= true)
-                end
-            end
-
             addConn(chip.MouseEnter:Connect(function()
                 hovered = true
                 applyStyle()
@@ -3223,43 +3230,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 applyStyle()
             end))
 
-            -- Key press handling for Toggle, Hold and Always modes.
-            addConn(UserInputService.InputBegan:Connect(function(input, processed)
-                if processed or listening then
-                    return
-                end
-                if not inputMatchesKey(input, currentKey) then
-                    return
-                end
-                local target = callback or defaultCallback
-                if mode == "Hold" then
-                    if not active then
-                        active = true
-                        refreshKeybindHud()
-                        applyStyle()
-                        fireCallback(target, currentKey, true)
-                    end
-                elseif mode == "Always" then
-                    fireCallback(target, currentKey, true)
-                else
-                    active = not active
-                    refreshKeybindHud()
-                    applyStyle()
-                    fireCallback(target, currentKey, active)
-                end
-            end))
-
-            addConn(UserInputService.InputEnded:Connect(function(input)
-                if listening or not inputMatchesKey(input, currentKey) then
-                    return
-                end
-                if mode == "Hold" and active then
-                    active = false
-                    refreshKeybindHud()
-                    applyStyle()
-                    fireCallback(callback or defaultCallback, currentKey, false)
-                end
-            end))
+            -- Activation is handled by the shared input dispatcher.
 
             addConn(chip.MouseButton1Click:Connect(function()
                 if listening then
@@ -3340,8 +3311,12 @@ function XELIB:MakeWindow(config: WindowConfig?)
                         finish(input.UserInputType)
                     elseif input.UserInputType == Enum.UserInputType.Gamepad1
                         and input.KeyCode ~= Enum.KeyCode.Unknown then
-                        -- Any gamepad button can be bound.
-                        finish(input.KeyCode)
+                        -- Gamepad buttons can be bound; B cancels.
+                        if input.KeyCode == Enum.KeyCode.ButtonB then
+                            finish(nil)
+                        else
+                            finish(input.KeyCode)
+                        end
                     end
                 end)
                 table.insert(Window._connections, connection)
@@ -3366,6 +3341,44 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return active
                 end,
             })
+
+            -- Default action for an inline keybind with no callback: toggle
+            -- the control it is attached to.
+            local defaultCallback = function(_, state)
+                if state == false then
+                    return
+                end
+                if type(handle.Get) == "function" and type(handle.Set) == "function" then
+                    handle:Set(handle:Get() ~= true)
+                end
+            end
+            -- Move defaultCallback definition? It was defined later. Remove duplicate below.
+
+            local inlineEntry = {
+                getKey = function()
+                    return currentKey
+                end,
+                getMode = function()
+                    return mode
+                end,
+                getActive = function()
+                    return active
+                end,
+                setActive = function(value)
+                    active = value == true
+                end,
+                isListening = function()
+                    return listening
+                end,
+                setListening = function(value)
+                    listening = value == true
+                end,
+                applyStyle = applyStyle,
+                callback = callback,
+                defaultCallback = defaultCallback,
+                isInline = true,
+            }
+            table.insert(keybindEntries, inlineEntry)
 
             inlineHandle.Set = function(a, b, c)
                 local newKey, silent
@@ -3514,7 +3527,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 local token = closeToken
                 safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, 0) })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
+                local gen = generation
                 task.delay(0.16, function()
+                    if gen ~= generation or Window._destroyed then
+                        return
+                    end
                     if token == closeToken and not isOpen and popup.Parent then
                         popup.Visible = false
                     end
@@ -4499,7 +4516,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     searchBox.Text = ""
                     rebuildOptions()
                 end
+                local gen = generation
                 task.delay(0.16, function()
+                    if gen ~= generation or Window._destroyed then
+                        return
+                    end
                     if token == closeToken and not isOpen and popup.Parent then
                         popup.Visible = false
                     end
@@ -5201,45 +5222,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 modeLabel.TextColor3 = theme.Muted
             end))
 
-            -- Key press handling for the Toggle, Hold and Always modes.
-            -- The callback receives (key, activeState).
-            addConn(UserInputService.InputBegan:Connect(function(input, processed)
-                if processed or listening then
-                    return
-                end
-                -- Works for keyboard keys and mouse buttons. An unbound
-                -- key (Enum.KeyCode.Unknown) never matches.
-                if not inputMatchesKey(input, currentKey) then
-                    return
-                end
-                if mode == "Hold" then
-                    if not active then
-                        active = true
-                        refreshKeybindHud()
-                        applyStyle()
-                        fireCallback(callback, currentKey, true)
-                    end
-                elseif mode == "Always" then
-                    fireCallback(callback, currentKey, true)
-                else
-                    active = not active
-                    refreshKeybindHud()
-                    applyStyle()
-                    fireCallback(callback, currentKey, active)
-                end
-            end))
-
-            addConn(UserInputService.InputEnded:Connect(function(input)
-                if listening or not inputMatchesKey(input, currentKey) then
-                    return
-                end
-                if mode == "Hold" and active then
-                    active = false
-                    refreshKeybindHud()
-                    applyStyle()
-                    fireCallback(callback, currentKey, false)
-                end
-            end))
+            -- Activation is handled by the shared input dispatcher (see end
+            -- of this module). Only the capture flow keeps its own connection.
 
             addConn(button.MouseEnter:Connect(function()
                 buttonHovered = true
@@ -5396,6 +5380,33 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end,
             })
 
+            -- Register in the shared input dispatcher.
+            local keyEntry = {
+                getKey = function()
+                    return currentKey
+                end,
+                getMode = function()
+                    return mode
+                end,
+                getActive = function()
+                    return active
+                end,
+                setActive = function(value)
+                    active = value == true
+                end,
+                isListening = function()
+                    return listening
+                end,
+                setListening = function(value)
+                    listening = value == true
+                end,
+                applyStyle = applyStyle,
+                callback = callback,
+                defaultCallback = nil,
+                isInline = false,
+            }
+            table.insert(keybindEntries, keyEntry)
+
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
@@ -5435,6 +5446,78 @@ function XELIB:MakeWindow(config: WindowConfig?)
             registerFlag(flag, "keybind", handle, name)
             refreshKeybindHud()
             return handle
+        end
+
+        -- Shared input dispatcher: one InputBegan and one InputEnded connection
+        -- for every keybind, instead of one pair per bind.
+        do
+            table.insert(Window._connections, UserInputService.InputBegan:Connect(function(input, processed)
+                if processed then
+                    return
+                end
+                if keyCaptureCount > 0 then
+                    return
+                end
+                for _, entry in ipairs(keybindEntries) do
+                    if entry.isListening() then
+                    else
+                        local currentKey = entry.getKey()
+                        if inputMatchesKey(input, currentKey) then
+                            local mode = entry.getMode()
+                            local target = entry.callback
+                            if target == nil and entry.defaultCallback ~= nil then
+                                target = entry.defaultCallback
+                            end
+                            if mode == "Hold" then
+                                if not entry.getActive() then
+                                    entry.setActive(true)
+                                    refreshKeybindHud()
+                                    if type(entry.applyStyle) == "function" then
+                                        pcall(entry.applyStyle)
+                                    end
+                                    fireCallback(target, currentKey, true)
+                                end
+                            elseif mode == "Always" then
+                                fireCallback(target, currentKey, true)
+                            else
+                                local nextActive = not entry.getActive()
+                                entry.setActive(nextActive)
+                                refreshKeybindHud()
+                                if type(entry.applyStyle) == "function" then
+                                    pcall(entry.applyStyle)
+                                end
+                                fireCallback(target, currentKey, nextActive)
+                            end
+                        end
+                    end
+                end
+            end))
+
+            table.insert(Window._connections, UserInputService.InputEnded:Connect(function(input)
+                if keyCaptureCount > 0 then
+                    return
+                end
+                for _, entry in ipairs(keybindEntries) do
+                    if entry.isListening() then
+                    else
+                        local currentKey = entry.getKey()
+                        if inputMatchesKey(input, currentKey) then
+                            if entry.getMode() == "Hold" and entry.getActive() then
+                                entry.setActive(false)
+                                refreshKeybindHud()
+                                if type(entry.applyStyle) == "function" then
+                                    pcall(entry.applyStyle)
+                                end
+                                local target = entry.callback
+                                if target == nil and entry.defaultCallback ~= nil then
+                                    target = entry.defaultCallback
+                                end
+                                fireCallback(target, currentKey, false)
+                            end
+                        end
+                    end
+                end
+            end))
         end
 
 -- module: controls/colorpicker.lua
@@ -5794,7 +5877,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     Size = UDim2.fromOffset(POPUP_W, 0),
                 })
                 safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
+                local gen = generation
                 task.delay(0.16, function()
+                    if gen ~= generation or Window._destroyed then
+                        return
+                    end
                     if token == closeToken and not isOpen and popup.Parent then
                         popup.Visible = false
                     end
@@ -6023,6 +6110,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local dependencies = {}
             local listening = false
             local shown = true
+            local destroyed = false
 
             local function matches(handle, value, expected)
                 if type(expected) == "function" then
@@ -6045,6 +6133,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end
 
             local box = {}
+            box._dependencies = dependencies
 
             local evaluating = false
             local function evaluate()
@@ -6083,6 +6172,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     warn("[XELIB] dependency box error: " .. tostring(err))
                 end
             end
+            box._evaluate = evaluate
 
             function box:Add(...)
                 for index = 1, select("#", ...) do
@@ -6106,15 +6196,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 table.insert(dependencies, { handle = handle, expected = expected })
                 if not listening then
                     listening = true
-                    table.insert(changeListeners, function(changed)
-                        for _, dependency in ipairs(dependencies) do
-                            if dependency.handle == changed then
-                                evaluate()
-                                return
-                            end
-                        end
-                    end)
                 end
+                -- Register in the weak global registry so emitChange can
+                -- reach this box without a per-box closure.
+                dependencyBoxes[box] = true
                 evaluate()
                 return self
             end
@@ -6123,6 +6208,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 -- Force a re-check even when the state did not change.
                 shown = not shown
                 evaluate()
+                return self
+            end
+
+            function box:Destroy()
+                destroyed = true
+                box._destroyed = true
+                dependencyBoxes[box] = nil
                 return self
             end
 
@@ -7495,12 +7587,22 @@ function XELIB:MakeWindow(config: WindowConfig?)
         if not ok or type(files) ~= "table" then
             return {}
         end
+        local seen = {}
         local names = {}
         for _, path in ipairs(files) do
             if type(path) == "string" then
                 local fileName = path:match("([^/\\]+)%.json$")
                 if fileName and fileName ~= "autoload" then
-                    table.insert(names, fileName)
+                    -- Sanitize display names the same way configPath does, so
+                    -- files with odd characters cannot surface unsafe names.
+                    local safe = fileName:gsub("[^%w_%-]", "_")
+                    if safe == "" then
+                        safe = "default"
+                    end
+                    if not seen[safe] then
+                        seen[safe] = true
+                        table.insert(names, safe)
+                    end
                 end
             end
         end
@@ -8322,6 +8424,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 frame:Destroy()
             end
             hudFrames[posKey] = nil
+            hudPositions[posKey] = nil
         end
 
         placeHud(posKey, frame)
@@ -8407,7 +8510,7 @@ function XELIB:Notify(...)
 end
 
 -- Internal helpers exposed for the automated test suite.
--- Build with --production to remove this table from the bundle.
+-- Build with --test to keep this table in the bundle.
 if INCLUDE_TEST_API then
     XELIB._test = {
         finiteNumber = finiteNumber,
