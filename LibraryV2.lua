@@ -1135,6 +1135,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
     local tabs = {}
     local tabCount = 0
     local notifications = {}
+    local notificationQueue = {}
     local notificationOrder = 0
     local themeBindings = {}
     local popovers = {}
@@ -1156,14 +1157,28 @@ function XELIB:MakeWindow(config: WindowConfig?)
         end
     end
 
-    local function registerFlag(flag, kind, handle)
+    local function registerFlag(flag, kind, handle, scope)
         if type(flag) ~= "string" or flag == "" then
             return handle
         end
-        if flags[flag] then
-            warn("[XELIB] duplicate flag name: " .. flag)
+        local key = flag
+        if flags[key] then
+            -- Never overwrite another control's flag. Store the duplicate
+            -- under a namespaced key and warn with the new key.
+            local base = flag .. "@" .. tostring(scope or "tab")
+            key = base
+            local suffix = 2
+            while flags[key] do
+                key = base .. "#" .. suffix
+                suffix = suffix + 1
+            end
+            warn(
+                "[XELIB] duplicate flag '" .. flag .. "' in tab '"
+                    .. tostring(scope or "?") .. "'; saved as '" .. key .. "'"
+            )
         end
-        flags[flag] = { kind = kind, handle = handle }
+        flags[key] = { kind = kind, handle = handle }
+        handle.Flag = key
         return handle
     end
 
@@ -2561,7 +2576,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Row = row,
             }
             attachVisibility(handle, entry)
-            registerFlag(flag, "toggle", handle)
+            registerFlag(flag, "toggle", handle, name)
             return handle
         end
 
@@ -2731,7 +2746,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Row = row,
             }
             attachVisibility(handle, entry)
-            registerFlag(flag, "slider", handle)
+            registerFlag(flag, "slider", handle, name)
             return handle
         end
 
@@ -3215,7 +3230,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
             attachVisibility(handle, entry)
-            registerFlag(flag, "dropdown", handle)
+            registerFlag(flag, "dropdown", handle, name)
 
             if fireOnInit then
                 fireCallback(callback, multi and copySelection() or selected)
@@ -3307,7 +3322,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Row = row,
             }
             attachVisibility(handle, entry)
-            registerFlag(flag, "input", handle)
+            registerFlag(flag, "input", handle, name)
             return handle
         end
 
@@ -3376,12 +3391,14 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 if mode == "Hold" then
                     if not active then
                         active = true
+                        refreshKeybindHud()
                         fireCallback(callback, currentKey, true)
                     end
                 elseif mode == "Always" then
                     fireCallback(callback, currentKey, true)
                 else
                     active = not active
+                    refreshKeybindHud()
                     fireCallback(callback, currentKey, active)
                 end
             end))
@@ -3395,6 +3412,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 end
                 if mode == "Hold" and active then
                     active = false
+                    refreshKeybindHud()
                     fireCallback(callback, currentKey, false)
                 end
             end))
@@ -3522,6 +3540,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 getMode = function()
                     return mode
                 end,
+                getActive = function()
+                    return active
+                end,
             })
 
             attachTooltip(row, description)
@@ -3550,7 +3571,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Row = row,
             }
             attachVisibility(handle, entry)
-            registerFlag(flag, "keybind", handle)
+            registerFlag(flag, "keybind", handle, name)
             return handle
         end
 
@@ -3873,7 +3894,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 Row = row,
             }
             attachVisibility(handle, entry)
-            registerFlag(flag, "color", handle)
+            registerFlag(flag, "color", handle, name)
             return handle
         end
 
@@ -3907,29 +3928,41 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
             local box = {}
 
+            local evaluating = false
             local function evaluate()
-                local satisfied = true
-                for _, dependency in ipairs(dependencies) do
-                    local value = nil
-                    if type(dependency.handle.Get) == "function" then
-                        local ok, result = pcall(dependency.handle.Get)
-                        value = ok and result or nil
-                    end
-                    if not matches(dependency.handle, value, dependency.expected) then
-                        satisfied = false
-                        break
-                    end
-                end
-                if satisfied == shown then
+                -- Guard against nested Refresh() calls from dependency changes.
+                if evaluating then
                     return
                 end
-                shown = satisfied
-                for _, member in ipairs(members) do
-                    if type(member.SetVisible) == "function" then
-                        pcall(function()
-                            member:SetVisible(satisfied)
-                        end)
+                evaluating = true
+                local ok, err = pcall(function()
+                    local satisfied = true
+                    for _, dependency in ipairs(dependencies) do
+                        local value = nil
+                        if type(dependency.handle.Get) == "function" then
+                            local okGet, result = pcall(dependency.handle.Get)
+                            value = okGet and result or nil
+                        end
+                        if not matches(dependency.handle, value, dependency.expected) then
+                            satisfied = false
+                            break
+                        end
                     end
+                    if satisfied == shown then
+                        return
+                    end
+                    shown = satisfied
+                    for _, member in ipairs(members) do
+                        if type(member.SetVisible) == "function" then
+                            pcall(function()
+                                member:SetVisible(satisfied)
+                            end)
+                        end
+                    end
+                end)
+                evaluating = false
+                if not ok then
+                    warn("[XELIB] dependency box error: " .. tostring(err))
                 end
             end
 
@@ -4076,16 +4109,29 @@ function XELIB:MakeWindow(config: WindowConfig?)
             duration = options.Duration or options.duration or duration
         end
         duration = math.clamp(tonumber(duration) or 3, 1, 10)
-        notificationOrder = notificationOrder + 1
 
         if #notifications >= 4 then
-            local oldest = table.remove(notifications, 1)
-            if oldest then
-                pcall(function()
-                    oldest.dismiss()
-                end)
+            local queued = {
+                title = titleText,
+                message = message,
+                duration = duration,
+                cancelled = false,
+            }
+            local entry = {}
+            entry.dismiss = function()
+                queued.cancelled = true
+                for index, item in ipairs(notificationQueue) do
+                    if item == queued then
+                        table.remove(notificationQueue, index)
+                        break
+                    end
+                end
             end
+            table.insert(notificationQueue, queued)
+            return entry
         end
+
+        notificationOrder = notificationOrder + 1
 
         local card = create("TextButton", {
             Size = UDim2.new(1, 0, 0, 58),
@@ -4208,6 +4254,16 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 if card.Parent then
                     card:Destroy()
                 end
+                if Window._destroyed then
+                    return
+                end
+                local nextItem = table.remove(notificationQueue, 1)
+                while nextItem and nextItem.cancelled do
+                    nextItem = table.remove(notificationQueue, 1)
+                end
+                if nextItem then
+                    Window:Notify(nextItem.title, nextItem.message, nextItem.duration)
+                end
             end)
         end
 
@@ -4215,6 +4271,50 @@ function XELIB:MakeWindow(config: WindowConfig?)
         table.insert(notifications, entry)
 
         addConn(card.MouseButton1Click:Connect(dismiss))
+
+        -- The timer pauses while the pointer is on the card.
+        local hovered = false
+        local remaining = duration
+        local startedAt = os.clock()
+        local timerToken = 0
+        local function schedule(seconds)
+            timerToken = timerToken + 1
+            local token = timerToken
+            task.delay(seconds, function()
+                if token == timerToken and not closed and not hovered then
+                    dismiss()
+                end
+            end)
+        end
+
+        addConn(card.MouseEnter:Connect(function()
+            if closed or hovered then
+                return
+            end
+            hovered = true
+            remaining = math.max(0, remaining - (os.clock() - startedAt))
+            timerToken = timerToken + 1
+            local tween = cardTweens.progressSize
+            if tween then
+                pcall(function()
+                    tween:Pause()
+                end)
+            end
+        end))
+        addConn(card.MouseLeave:Connect(function()
+            if closed or not hovered then
+                return
+            end
+            hovered = false
+            startedAt = os.clock()
+            local tween = cardTweens.progressSize
+            if tween then
+                pcall(function()
+                    tween:Resume()
+                end)
+            end
+            schedule(remaining)
+        end))
 
         anim("card", card, ANIM.Normal, { BackgroundTransparency = 0.04 })
         anim("scale", cardScale, ANIM.Normal, { Scale = 1 })
@@ -4227,7 +4327,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
             Size = UDim2.new(0, 0, 0, 2),
         })
 
-        task.delay(duration, dismiss)
+        schedule(duration)
         return entry
     end
 
@@ -4303,62 +4403,149 @@ function XELIB:MakeWindow(config: WindowConfig?)
         screenGui.DisplayOrder = displayOrder
     end
 
+    local CONFIG_VERSION = 2
+    local CONFIG_FOLDER = "XELIB"
+
     local function encodeFlagValue(entry)
         local kind = entry.kind
-        if kind == "keybind" then
-            local key = entry.handle.Get()
-            if typeof(key) == "EnumItem" then
-                return key.Name
+        local value = entry.handle.Get()
+        if kind == "toggle" then
+            if type(value) == "boolean" then
+                return value
             end
             return nil
+        elseif kind == "slider" then
+            return finiteNumber(value)
+        elseif kind == "input" then
+            if type(value) == "string" then
+                return value
+            end
+            return nil
+        elseif kind == "dropdown" then
+            if entry.handle.Multi then
+                local selected = entry.handle.GetSelected()
+                if type(selected) ~= "table" then
+                    return nil
+                end
+                local out = {}
+                for _, option in ipairs(selected) do
+                    table.insert(out, tostring(option))
+                end
+                return out
+            end
+            if type(value) == "string" then
+                return value
+            end
+            return nil
+        elseif kind == "keybind" then
+            if typeof(value) ~= "EnumItem" then
+                return nil
+            end
+            local mode = "Toggle"
+            if type(entry.handle.GetMode) == "function" then
+                local ok, result = pcall(entry.handle.GetMode)
+                if ok and type(result) == "string" then
+                    mode = result
+                end
+            end
+            return { key = value.Name, mode = mode }
         elseif kind == "color" then
-            local color = entry.handle.Get()
-            if typeof(color) == "Color3" then
-                return colorToHex(color)
+            if typeof(value) ~= "Color3" then
+                return nil
             end
-            return nil
+            return { r = value.R, g = value.G, b = value.B }
         end
-        return entry.handle.Get()
+        return nil
     end
 
     local function applyFlagValue(entry, value)
         if value == nil then
-            return
+            return false
         end
         local kind = entry.kind
-        pcall(function()
+        local ok, result = pcall(function()
             if kind == "toggle" then
                 if type(value) == "boolean" then
                     entry.handle.Set(value, true)
+                    return true
                 end
             elseif kind == "slider" then
-                if type(value) == "number" then
-                    entry.handle.Set(value, true)
+                local number = finiteNumber(value)
+                if number ~= nil then
+                    entry.handle.Set(number, true)
+                    return true
                 end
             elseif kind == "input" then
                 if type(value) == "string" then
                     entry.handle.Set(value, true)
+                    return true
                 end
             elseif kind == "dropdown" then
-                if type(value) == "string" or type(value) == "table" then
-                    entry.handle.Set(value, true)
+                if entry.handle.Multi then
+                    if type(value) == "table" then
+                        entry.handle.Set(value, true)
+                        return true
+                    end
+                elseif type(value) == "string" then
+                    return entry.handle.Set(value, true) ~= false
                 end
             elseif kind == "keybind" then
-                if type(value) == "string" then
-                    entry.handle.Set(value)
+                local keyName = value
+                local mode = nil
+                if type(value) == "table" then
+                    keyName = value.key or value.Key
+                    mode = value.mode or value.Mode
+                end
+                if type(mode) == "string" and type(entry.handle.SetMode) == "function" then
+                    entry.handle.SetMode(mode)
+                end
+                if type(keyName) == "string" then
+                    return entry.handle.Set(keyName) == true
                 end
             elseif kind == "color" then
+                local color = nil
                 if type(value) == "string" then
-                    local color = hexToColor(value)
-                    if color then
-                        entry.handle.Set(color)
+                    color = hexToColor(value)
+                elseif type(value) == "table" then
+                    local r = finiteNumber(value.r or value.R)
+                    local g = finiteNumber(value.g or value.G)
+                    local b = finiteNumber(value.b or value.B)
+                    if r ~= nil and g ~= nil and b ~= nil then
+                        color = Color3.new(
+                            math.clamp(r, 0, 1),
+                            math.clamp(g, 0, 1),
+                            math.clamp(b, 0, 1)
+                        )
                     end
                 end
+                if color then
+                    return entry.handle.Set(color) == true
+                end
             end
+            return false
         end)
+        return ok and result == true
     end
 
-    local CONFIG_FOLDER = "XELIB"
+    -- Upgrades older config data to the current schema. Unknown flags and
+    -- invalid values are skipped one by one, so a renamed or removed control
+    -- does not break the rest of the config.
+    local function migrateConfig(data)
+        if type(data) ~= "table" or type(data.flags) ~= "table" then
+            return nil
+        end
+        local version = finiteNumber(data.version) or 1
+        if version > CONFIG_VERSION then
+            warn(
+                "[XELIB] config version " .. tostring(version)
+                    .. " is newer than supported version " .. tostring(CONFIG_VERSION)
+            )
+        end
+        if version < 1 then
+            version = 1
+        end
+        return { version = version, flags = data.flags }
+    end
 
     local function configPath(name)
         local safe = tostring(name or "default"):gsub("[^%w_%-]", "_")
@@ -4379,7 +4566,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 env.MakeFolder(CONFIG_FOLDER)
             end
         end)
-        local data = { version = 1, flags = {} }
+        local data = { version = CONFIG_VERSION, flags = {} }
         for flag, entry in pairs(flags) do
             local ok, value = pcall(encodeFlagValue, entry)
             if ok and value ~= nil then
@@ -4406,11 +4593,11 @@ function XELIB:MakeWindow(config: WindowConfig?)
         if not okRead or type(content) ~= "string" then
             return false
         end
-        local data = decodeJSON(content)
-        if type(data) ~= "table" or type(data.flags) ~= "table" then
+        local migrated = migrateConfig(decodeJSON(content))
+        if not migrated then
             return false
         end
-        for flag, value in pairs(data.flags) do
+        for flag, value in pairs(migrated.flags) do
             local entry = flags[flag]
             if entry then
                 applyFlagValue(entry, value)
@@ -4485,6 +4672,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
 
         closePopovers()
         cancelKeyCaptures()
+        table.clear(notificationQueue)
+        table.clear(notifications)
         for _, stop in ipairs(dragStops) do
             pcall(stop)
         end
@@ -4610,6 +4799,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         addCorner(toggleButton, isMobile and 999 or 10)
         local toggleStroke = addStroke(toggleButton, theme.Stroke, 1, 0.1)
 
+        local toggleBars = {}
         local iconImage = config.ToggleIcon
         if type(iconImage) == "string" and iconImage ~= "" then
             local iconSize = isMobile and 16 or 18
@@ -4623,24 +4813,24 @@ function XELIB:MakeWindow(config: WindowConfig?)
             }, toggleButton)
         elseif isMobile then
             for index = 1, 3 do
-                create("Frame", {
+                table.insert(toggleBars, create("Frame", {
                     AnchorPoint = Vector2.new(0.5, 0.5),
                     Position = UDim2.new(0.5, 0, 0.5, (index - 2) * 7),
                     Size = UDim2.fromOffset(16, 2),
                     BackgroundColor3 = theme.Text,
                     BorderSizePixel = 0,
                     ZIndex = 702,
-                }, toggleButton)
+                }, toggleButton))
             end
         else
             for index = 1, 3 do
-                create("Frame", {
+                table.insert(toggleBars, create("Frame", {
                     Position = UDim2.fromOffset(13, 12 + (index - 1) * 7),
                     Size = UDim2.fromOffset(14, 1),
                     BackgroundColor3 = theme.Text,
                     BorderSizePixel = 0,
                     ZIndex = 702,
-                }, toggleButton)
+                }, toggleButton))
             end
         end
 
@@ -4651,6 +4841,9 @@ function XELIB:MakeWindow(config: WindowConfig?)
         bindTheme(function(active)
             toggleButton.BackgroundColor3 = active.Surface
             toggleStroke.Color = active.Stroke
+            for _, bar in ipairs(toggleBars) do
+                bar.BackgroundColor3 = active.Text
+            end
         end)
 
         addConn(toggleButton.MouseEnter:Connect(function()
@@ -4726,13 +4919,7 @@ function XELIB:MakeWindow(config: WindowConfig?)
         bindTheme(function(active)
             keybindHud.BackgroundColor3 = active.Surface
             stroke.Color = active.Stroke
-            if keybindHudRows then
-                for _, child in ipairs(keybindHudRows:GetChildren()) do
-                    if child:IsA("TextLabel") then
-                        child.TextColor3 = active.Text
-                    end
-                end
-            end
+            refreshKeybindHud()
         end)
     end
 
@@ -4751,15 +4938,18 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if typeof(key) == "EnumItem" and key ~= Enum.KeyCode.Unknown then
                 keyName = key.Name
             end
+            local isActive = type(item.getActive) == "function"
+                and item.getActive() == true
             create("TextLabel", {
                 Size = UDim2.new(1, 0, 0, 15),
                 BackgroundTransparency = 1,
                 Font = FONT_REGULAR,
-                Text = item.label .. "  -  " .. keyName .. "  (" .. item.getMode() .. ")",
+                Text = item.label .. "  -  " .. keyName .. "  (" .. item.getMode() .. ")"
+                    .. (isActive and "  [active]" or ""),
                 TextSize = 11,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextColor3 = theme.Text,
+                TextColor3 = isActive and theme.Accent or theme.Text,
                 LayoutOrder = index,
             }, keybindHudRows)
         end
