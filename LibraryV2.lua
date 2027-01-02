@@ -642,6 +642,11 @@ local function attachGui(gui, env)
         end
     end
 
+    local hasExecutor = hui ~= nil
+    local isStudio = false
+    pcall(function()
+        isStudio = game:GetService("RunService"):IsStudio()
+    end)
     warn(
         "[XELIB] attachGui failed: no container accepted the ScreenGui"
             .. " (PlayerGui=" .. tostring(playerGui ~= nil)
@@ -722,7 +727,7 @@ local function trackTween(tween)
     table.insert(list, tween)
 
     -- Drop finished tweens now and then so the list stays small.
-    if #list > 256 then
+    if #list > 64 then
         local kept = {}
         for _, item in ipairs(list) do
             local finished = false
@@ -1069,6 +1074,35 @@ end
 
 
 -- module: core/helpers.lua
+local function classifyKeyInput(input)
+    if type(input) ~= "userdata" then
+        return nil
+    end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.Escape
+            or input.KeyCode == Enum.KeyCode.ButtonB then
+            return "cancel"
+        elseif input.KeyCode == Enum.KeyCode.Backspace
+            or input.KeyCode == Enum.KeyCode.Delete then
+            return "clear"
+        end
+        return input.KeyCode
+    elseif input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.MouseButton2
+        or input.UserInputType == Enum.UserInputType.MouseButton3 then
+        return input.UserInputType
+    elseif input.UserInputType == Enum.UserInputType.Touch then
+        return input.UserInputType
+    elseif input.UserInputType == Enum.UserInputType.Gamepad1
+        and input.KeyCode ~= Enum.KeyCode.Unknown then
+        if input.KeyCode == Enum.KeyCode.ButtonB then
+            return "cancel"
+        end
+        return input.KeyCode
+    end
+    return nil
+end
+
 local function pointInRect(position, size, point)
     return point.X >= position.X and point.X <= position.X + size.X
         and point.Y >= position.Y and point.Y <= position.Y + size.Y
@@ -1742,6 +1776,15 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 if type(close) == "function" then
                     pcall(close)
                 end
+            end
+        end
+        -- Drop closed popover entries so the registry does not grow.
+        for index = #popovers, 1, -1 do
+            local entry = popovers[index]
+            local isOpen = (type(entry) == "table" and type(entry.isOpen) == "function")
+                and entry.isOpen() or false
+            if not isOpen and entry ~= except then
+                table.remove(popovers, index)
             end
         end
     end
@@ -3088,6 +3131,576 @@ function XELIB:MakeWindow(config: WindowConfig?)
             bindTheme(apply)
         end
 
+-- module: core/colorpicker_popup.lua
+-- Shared color picker popup builder. Used by both the standalone control
+-- (controls/colorpicker.lua) and the inline attachment (controls/inline.lua)
+-- so the two implementations stay in sync. `anchor` is the swatch/chip that
+-- opens the popup. `opts.compact` selects the smaller inline layout.
+local function makeColorPickerPopup(anchor, opts)
+    opts = opts or {}
+    local compact = opts.compact == true
+    local callback = opts.callback
+    local anchorStroke = opts.anchorStroke
+    local initialColor = opts.initialColor
+    if typeof(initialColor) ~= "Color3" then
+        initialColor = Color3.fromRGB(255, 255, 255)
+    end
+    local hue, saturation, value = initialColor:ToHSV()
+    local transparency = opts.initialTransparency
+    if type(transparency) ~= "number" then
+        transparency = 0
+    end
+    transparency = math.clamp(transparency, 0, 1)
+
+    -- Forward declarations for mutually recursive locals.
+    local _render
+    local _applyColor
+
+    local POPUP_W, POPUP_H
+    local satPos, satSize, huePos, hueSize, alphaPos, alphaSize
+    local hexPos, hexSize, copyX, pasteX, btnSize
+    local presetStartX, presetY, presetSize, presetGap
+    local recentStartX, recentY, recentSize, recentGap
+    local hasLabels
+    local zBase
+    if compact then
+        POPUP_W, POPUP_H = 220, 260
+        satPos, satSize = Vector2.new(10, 10), 140
+        huePos, hueSize = Vector2.new(156, 10), { 12, 140 }
+        alphaPos, alphaSize = Vector2.new(174, 10), { 12, 140 }
+        hexPos, hexSize = Vector2.new(10, 156), { 104, 22 }
+        copyX, pasteX, btnSize = 120, 170, { 46, 22 }
+        presetStartX, presetY, presetSize, presetGap = 10, 184, 20, 24
+        recentStartX, recentY, recentSize, recentGap = 10, 212, 18, 22
+        hasLabels = false
+        zBase = LAYERS.Popover
+    else
+        POPUP_W, POPUP_H = 236, 288
+        satPos, satSize = Vector2.new(12, 12), 150
+        huePos, hueSize = Vector2.new(170, 12), { 12, 150 }
+        alphaPos, alphaSize = Vector2.new(190, 12), { 12, 150 }
+        hexPos, hexSize = Vector2.new(12, 172), { 108, 24 }
+        copyX, pasteX, btnSize = 126, 176, { 48, 24 }
+        presetStartX, presetY, presetSize, presetGap = 12, 216, 22, 26
+        recentStartX, recentY, recentSize, recentGap = 12, 260, 20, 24
+        hasLabels = true
+        zBase = LAYERS.Popover + 10
+    end
+
+    local popup = create("Frame", {
+        Size = UDim2.fromOffset(POPUP_W, 0),
+        BackgroundColor3 = theme.SurfaceAlt,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        Visible = false,
+        ZIndex = zBase,
+    }, screenGui)
+    table.insert(ownedInstances, popup)
+    addCorner(popup, 8)
+    local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
+
+    local saturationBox = create("ImageLabel", {
+        Position = UDim2.fromOffset(satPos.X, satPos.Y),
+        Size = UDim2.fromOffset(satSize, satSize),
+        BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
+        Image = "rbxassetid://4155801252",
+        BorderSizePixel = 0,
+        ZIndex = zBase + 1,
+    }, popup)
+    addCorner(saturationBox, 4)
+    local saturationStroke = addStroke(saturationBox, theme.Stroke, 1, 0.6)
+
+    local saturationCursor = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(saturation, 0, 1 - value, 0),
+        Size = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = zBase + 2,
+    }, saturationBox)
+    addCorner(saturationCursor, 5)
+    addStroke(saturationCursor, Color3.new(0, 0, 0), 1, 0.25)
+
+    local hueBar = create("Frame", {
+        Position = UDim2.fromOffset(huePos.X, huePos.Y),
+        Size = UDim2.fromOffset(hueSize[1], hueSize[2]),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = zBase + 1,
+    }, popup)
+    addCorner(hueBar, 6)
+    create("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+            ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)),
+            ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+            ColorSequenceKeypoint.new(0.667, Color3.fromRGB(0, 0, 255)),
+            ColorSequenceKeypoint.new(0.833, Color3.fromRGB(255, 0, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+        }),
+    }, hueBar)
+
+    local hueCursor = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, hue, 0),
+        Size = UDim2.fromOffset(18, 4),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = zBase + 2,
+    }, hueBar)
+    addCorner(hueCursor, 2)
+    addStroke(hueCursor, Color3.new(0, 0, 0), 1, 0.3)
+
+    local alphaBar = create("Frame", {
+        Position = UDim2.fromOffset(alphaPos.X, alphaPos.Y),
+        Size = UDim2.fromOffset(alphaSize[1], alphaSize[2]),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = zBase + 1,
+    }, popup)
+    addCorner(alphaBar, 6)
+    create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, alphaBar)
+    local alphaCursor = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, transparency, 0),
+        Size = UDim2.fromOffset(18, 4),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = zBase + 2,
+    }, alphaBar)
+    addCorner(alphaCursor, 2)
+    addStroke(alphaCursor, Color3.new(0, 0, 0), 1, 0.3)
+
+    local hexBox = create("TextBox", {
+        Position = UDim2.fromOffset(hexPos.X, hexPos.Y),
+        Size = UDim2.fromOffset(hexSize[1], hexSize[2]),
+        BackgroundColor3 = theme.Surface,
+        BorderSizePixel = 0,
+        Font = FONT_MONO,
+        Text = colorToHex(initialColor),
+        PlaceholderText = "#RRGGBB",
+        PlaceholderColor3 = theme.Muted,
+        TextEditable = true,
+        ClearTextOnFocus = false,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextColor3 = theme.Text,
+        ZIndex = zBase + 1,
+    }, popup)
+    addCorner(hexBox, 5)
+    local hexStroke = addStroke(hexBox, theme.Stroke, 1, 0.3)
+
+    local function makeSmallButton(x, textValue)
+        local button = create("TextButton", {
+            Position = UDim2.fromOffset(x, hexPos.Y),
+            Size = UDim2.fromOffset(btnSize[1], btnSize[2]),
+            BackgroundColor3 = theme.Surface,
+            BorderSizePixel = 0,
+            Font = FONT_MEDIUM,
+            Text = textValue,
+            TextSize = 10,
+            TextColor3 = theme.Text,
+            AutoButtonColor = false,
+            ZIndex = zBase + 1,
+        }, popup)
+        addCorner(button, 5)
+        local stroke = addStroke(button, theme.Stroke, 1, 0.3)
+        return button, stroke
+    end
+    local copyButton, copyStroke = makeSmallButton(copyX, "Copy")
+    local pasteButton, pasteStroke = makeSmallButton(pasteX, "Paste")
+
+    local presetsLabel, recentsLabel = nil, nil
+    if hasLabels then
+        presetsLabel = create("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(12, 202),
+            Size = UDim2.new(1, -24, 0, 12),
+            Font = FONT_MEDIUM,
+            Text = "PRESETS",
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = theme.Muted,
+            ZIndex = zBase + 1,
+        }, popup)
+        recentsLabel = create("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(12, 246),
+            Size = UDim2.new(1, -24, 0, 12),
+            Font = FONT_MEDIUM,
+            Text = "RECENT",
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = theme.Muted,
+            ZIndex = zBase + 1,
+        }, popup)
+    end
+
+    local PRESET_HEX = {
+        "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
+        "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
+    }
+    local recentColors = {}
+    local recentSwatches = {}
+
+    bindTheme(function(active)
+        popup.BackgroundColor3 = active.SurfaceAlt
+        popupStroke.Color = active.Stroke
+        if anchorStroke and anchorStroke.Parent then
+            anchorStroke.Color = active.Stroke
+        end
+        saturationStroke.Color = active.Stroke
+        hexBox.BackgroundColor3 = active.Surface
+        hexBox.TextColor3 = active.Text
+        hexBox.PlaceholderColor3 = active.Muted
+        hexStroke.Color = active.Stroke
+        copyButton.BackgroundColor3 = active.Surface
+        copyButton.TextColor3 = active.Text
+        copyStroke.Color = active.Stroke
+        pasteButton.BackgroundColor3 = active.Surface
+        pasteButton.TextColor3 = active.Text
+        pasteStroke.Color = active.Stroke
+        if presetsLabel then
+            presetsLabel.TextColor3 = active.Muted
+        end
+        if recentsLabel then
+            recentsLabel.TextColor3 = active.Muted
+        end
+    end)
+
+    local hexFocused = false
+    local isOpen = false
+    local closeTokenLocal = 0
+    local activeDrag = nil
+    local function stopDrag()
+        activeDrag = nil
+    end
+    table.insert(dragStops, stopDrag)
+
+    local function updateDrag()
+        if not activeDrag or not isOpen or not popup.Parent then
+            stopDrag()
+            return
+        end
+        local rawMouse = UserInputService:GetMouseLocation()
+        local inset = GuiService:GetGuiInset()
+        local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
+        if activeDrag == "hue" then
+            hue = math.clamp(
+                (mouse.Y - hueBar.AbsolutePosition.Y)
+                    / math.max(hueBar.AbsoluteSize.Y, 1),
+                0, 1
+            )
+        elseif activeDrag == "alpha" then
+            transparency = math.clamp(
+                (mouse.Y - alphaBar.AbsolutePosition.Y)
+                    / math.max(alphaBar.AbsoluteSize.Y, 1),
+                0, 1
+            )
+        else
+            saturation = math.clamp(
+                (mouse.X - saturationBox.AbsolutePosition.X)
+                    / math.max(saturationBox.AbsoluteSize.X, 1),
+                0, 1
+            )
+            value = 1 - math.clamp(
+                (mouse.Y - saturationBox.AbsolutePosition.Y)
+                    / math.max(saturationBox.AbsoluteSize.Y, 1),
+                0, 1
+            )
+        end
+        _render(true)
+    end
+
+    _render = function(fire)
+        local color = Color3.fromHSV(hue, saturation, value)
+        saturationBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+        saturationCursor.Position = UDim2.new(saturation, 0, 1 - value, 0)
+        hueCursor.Position = UDim2.new(0.5, 0, hue, 0)
+        alphaBar.BackgroundColor3 = color
+        alphaCursor.Position = UDim2.new(0.5, 0, transparency, 0)
+        if anchor and anchor.Parent then
+            anchor.BackgroundColor3 = color
+            anchor.BackgroundTransparency = transparency
+        end
+        if not hexFocused then
+            hexBox.Text = colorToHex(color)
+        end
+        if type(opts.onRender) == "function" then
+            pcall(opts.onRender, color, transparency)
+        end
+        if fire then
+            fireCallback(callback, color, transparency)
+        end
+    end
+
+    local function startDrag(kind)
+        beginDrag(alphaBar, updateDrag, stopDrag)
+        activeDrag = kind
+        updateDrag()
+    end
+
+    local function rebuildRecents()
+        for _, button in ipairs(recentSwatches) do
+            if button and button.Parent then
+                button:Destroy()
+            end
+        end
+        table.clear(recentSwatches)
+        for index, hex in ipairs(recentColors) do
+            local c = hexToColor(hex)
+            if c then
+                local button = create("TextButton", {
+                    Position = UDim2.fromOffset(recentStartX + (index - 1) * recentGap, recentY),
+                    Size = UDim2.fromOffset(recentSize, recentSize),
+                    BackgroundColor3 = c,
+                    BorderSizePixel = 0,
+                    Text = "",
+                    AutoButtonColor = false,
+                    ZIndex = zBase + 1,
+                }, popup)
+                addCorner(button, 4)
+                addStroke(button, theme.Stroke, 1, 0.2)
+                addConn(button.MouseButton1Click:Connect(function()
+                    _applyColor(c, 0, true, true)
+                end))
+                table.insert(recentSwatches, button)
+            end
+        end
+    end
+
+    local function rememberCurrent()
+        local hex = colorToHex(Color3.fromHSV(hue, saturation, value))
+        if hex == nil then
+            return
+        end
+        for index, existing in ipairs(recentColors) do
+            if existing == hex then
+                table.remove(recentColors, index)
+                break
+            end
+        end
+        table.insert(recentColors, 1, hex)
+        while #recentColors > 8 do
+            table.remove(recentColors)
+        end
+        rebuildRecents()
+    end
+
+    _applyColor = function(color, nextTransparency, fire, remember)
+        if type(color) == "string" then
+            local parsedColor, parsedTransparency = parseHexColor(color)
+            if not parsedColor then
+                return false
+            end
+            color = parsedColor
+            if nextTransparency == nil then
+                nextTransparency = parsedTransparency
+            end
+        end
+        if typeof(color) ~= "Color3" then
+            return false
+        end
+        hue, saturation, value = color:ToHSV()
+        if nextTransparency ~= nil then
+            transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
+        end
+        if remember then
+            rememberCurrent()
+        end
+        _render(fire == true)
+        return true
+    end
+
+    -- Preset swatches.
+    for index, hex in ipairs(PRESET_HEX) do
+        local preset = hexToColor(hex)
+        if preset then
+            local button = create("TextButton", {
+                Position = UDim2.fromOffset(presetStartX + (index - 1) * presetGap, presetY),
+                Size = UDim2.fromOffset(presetSize, presetSize),
+                BackgroundColor3 = preset,
+                BorderSizePixel = 0,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = zBase + 1,
+            }, popup)
+            addCorner(button, 4)
+            addStroke(button, theme.Stroke, 1, 0.2)
+            addConn(button.MouseButton1Click:Connect(function()
+                _applyColor(preset, 0, true, true)
+            end))
+        end
+    end
+
+    local function close()
+        if not isOpen then
+            return
+        end
+        isOpen = false
+        closeTokenLocal = closeTokenLocal + 1
+        local token = closeTokenLocal
+        stopDrag()
+        safeTween(popup, ANIM.Fast, {
+            Size = UDim2.fromOffset(POPUP_W, 0),
+        })
+        safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
+        local gen = generation
+        task.delay(0.16, function()
+            if gen ~= generation or Window._destroyed then
+                return
+            end
+            if token == closeTokenLocal and not isOpen and popup.Parent then
+                popup.Visible = false
+            end
+        end)
+    end
+
+    local popoverEntry = registerPopover(close, function()
+        return isOpen
+    end, function(mouse)
+        return isInside(popup, mouse) or isInside(anchor, mouse)
+    end)
+
+    local function open()
+        closePopovers(close)
+        isOpen = true
+        closeTokenLocal = closeTokenLocal + 1
+        local position = anchor.AbsolutePosition
+        local size = anchor.AbsoluteSize
+        local screen = screenGui.AbsoluteSize
+        local x = math.clamp(
+            position.X + size.X - POPUP_W,
+            8,
+            math.max(8, screen.X - POPUP_W - 8)
+        )
+        local y = position.Y + size.Y + 6
+        if y + POPUP_H > screen.Y - 8 then
+            y = math.max(8, position.Y - POPUP_H - 6)
+        end
+        popup.Position = UDim2.fromOffset(x, y)
+        popup.Size = UDim2.fromOffset(POPUP_W, 0)
+        popup.Visible = true
+        safeTween(popup, ANIM.Normal, {
+            Size = UDim2.fromOffset(POPUP_W, POPUP_H),
+        })
+        safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
+    end
+
+    addConn(anchor.MouseButton1Click:Connect(function()
+        if isOpen then
+            close()
+        else
+            open()
+        end
+    end))
+
+    local function addHitbox(x, y, width, height, kind)
+        local hitbox = create("TextButton", {
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(width, height),
+            BackgroundTransparency = 1,
+            Text = "",
+            Active = false,
+            AutoButtonColor = false,
+            ZIndex = zBase + 3,
+        }, popup)
+        addConn(hitbox.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                startDrag(kind)
+            end
+        end))
+    end
+    addHitbox(satPos.X, satPos.Y, satSize, satSize, "saturation")
+    addHitbox(huePos.X, huePos.Y, hueSize[1], hueSize[2], "hue")
+    addHitbox(alphaPos.X, alphaPos.Y, alphaSize[1], alphaSize[2], "alpha")
+
+    -- Hex input.
+    addConn(hexBox.Focused:Connect(function()
+        hexFocused = true
+        hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
+    end))
+    addConn(hexBox.FocusLost:Connect(function()
+        hexFocused = false
+        local parsedColor, parsedTransparency = parseHexColor(hexBox.Text)
+        if parsedColor then
+            _applyColor(parsedColor, parsedTransparency, true, true)
+        else
+            hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
+        end
+    end))
+
+    addConn(copyButton.MouseButton1Click:Connect(function()
+        local color = Color3.fromHSV(hue, saturation, value)
+        local hex = colorToHex(color)
+        if transparency > 0 then
+            local alphaByte = clampChannel((1 - transparency) * 255)
+            hex = hex .. string.format("%02X", alphaByte)
+        end
+        copyToClipboard(hex)
+        copyButton.Text = "Copied"
+        local gen = generation
+        task.delay(1, function()
+            if Window._destroyed or gen ~= generation then
+                return
+            end
+            if copyButton.Parent then
+                copyButton.Text = "Copy"
+            end
+        end)
+    end))
+    addConn(pasteButton.MouseButton1Click:Connect(function()
+        if type(env.ReadClipboard) ~= "function" then
+            return
+        end
+        local ok, clip = pcall(env.ReadClipboard)
+        if not ok or type(clip) ~= "string" then
+            return
+        end
+        local parsedColor, parsedTransparency = parseHexColor(clip)
+        if parsedColor then
+            _applyColor(parsedColor, parsedTransparency or 0, true, true)
+        end
+    end))
+
+    -- Rebuild recents initial.
+    _render(false)
+    rebuildRecents()
+
+    -- expose
+    return {
+        popup = popup,
+        applyColor = _applyColor,
+        render = _render,
+        open = open,
+        close = close,
+        isOpen = function()
+            return isOpen
+        end,
+        popoverEntry = popoverEntry,
+        stopDrag = stopDrag,
+        getColor = function()
+            return Color3.fromHSV(hue, saturation, value)
+        end,
+        getTransparency = function()
+            return transparency
+        end,
+        setTransparencyNumber = function(n)
+            transparency = math.clamp(n, 0, 1)
+            _render(false)
+        end,
+    }
+end
+
 -- module: controls/inline.lua
         -- Inline attachments: small chips on an existing row, so a toggle or
         -- label can own a keybind or color picker without a new row.
@@ -3297,31 +3910,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     if processed then
                         return
                     end
-                    if input.UserInputType == Enum.UserInputType.Keyboard then
-                        if input.KeyCode == Enum.KeyCode.Escape
-                            or input.KeyCode == Enum.KeyCode.ButtonB then
-                            finish(nil)
-                        elseif input.KeyCode == Enum.KeyCode.Backspace
-                            or input.KeyCode == Enum.KeyCode.Delete then
-                            finish(Enum.KeyCode.Unknown)
-                        else
-                            finish(input.KeyCode)
-                        end
-                    elseif input.UserInputType == Enum.UserInputType.MouseButton1
-                        or input.UserInputType == Enum.UserInputType.MouseButton2
-                        or input.UserInputType == Enum.UserInputType.MouseButton3 then
-                        finish(input.UserInputType)
-                    elseif input.UserInputType == Enum.UserInputType.Touch then
-                        -- Touch acts as an action trigger on touch screens.
-                        finish(input.UserInputType)
-                    elseif input.UserInputType == Enum.UserInputType.Gamepad1
-                        and input.KeyCode ~= Enum.KeyCode.Unknown then
-                        -- Gamepad buttons can be bound; B cancels.
-                        if input.KeyCode == Enum.KeyCode.ButtonB then
-                            finish(nil)
-                        else
-                            finish(input.KeyCode)
-                        end
+                    local result = classifyKeyInput(input)
+                    if result == "cancel" then
+                        finish(nil)
+                    elseif result == "clear" then
+                        finish(Enum.KeyCode.Unknown)
+                    elseif result ~= nil then
+                        finish(result)
                     end
                 end)
                 table.insert(Window._connections, connection)
@@ -3452,9 +4047,6 @@ function XELIB:MakeWindow(config: WindowConfig?)
             if typeof(defaultColor) ~= "Color3" then
                 defaultColor = Color3.fromRGB(255, 255, 255)
             end
-            local hue, saturation, value = defaultColor:ToHSV()
-            local transparency = 0
-            local color = defaultColor
 
             local isLabel = row:IsA("TextLabel")
             local width = isLabel and 26 or 30
@@ -3465,8 +4057,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
             local chip = create("TextButton", {
                 Position = UDim2.new(1, -(right + width), 0.5, -height * 0.5),
                 Size = UDim2.fromOffset(width, height),
-                BackgroundColor3 = color,
-                BackgroundTransparency = transparency,
+                BackgroundColor3 = defaultColor,
+                BackgroundTransparency = 0,
                 BorderSizePixel = 0,
                 Text = "",
                 AutoButtonColor = false,
@@ -3474,443 +4066,26 @@ function XELIB:MakeWindow(config: WindowConfig?)
             }, row)
             addCorner(chip, 5)
             local chipStroke = addStroke(chip, theme.Stroke, 1, 0.1)
-            bindTheme(function(active)
-                chipStroke.Color = active.Stroke
-            end)
 
-            local POPUP_W = 220
-            local POPUP_H = 260
-            local popup = create("Frame", {
-                Name = "InlineColorPopup",
-                Size = UDim2.fromOffset(POPUP_W, 0),
-                BackgroundColor3 = theme.SurfaceAlt,
-                BorderSizePixel = 0,
-                ClipsDescendants = true,
-                Visible = false,
-                ZIndex = LAYERS.Popover,
-            }, screenGui)
-            table.insert(ownedInstances, popup)
-            addCorner(popup, 8)
-            local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
-
-            local saturationBox = create("ImageLabel", {
-                Position = UDim2.fromOffset(10, 10),
-                Size = UDim2.fromOffset(140, 140),
-                BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
-                Image = "rbxassetid://4155801252",
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 1,
-            }, popup)
-            addCorner(saturationBox, 4)
-            local saturationStroke = addStroke(saturationBox, theme.Stroke, 1, 0.6)
-            local saturationCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(saturation, 0, 1 - value, 0),
-                Size = UDim2.fromOffset(10, 10),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 2,
-            }, saturationBox)
-            addCorner(saturationCursor, 5)
-            addStroke(saturationCursor, Color3.new(0, 0, 0), 1, 0.25)
-
-            local hueBar = create("Frame", {
-                Position = UDim2.fromOffset(156, 10),
-                Size = UDim2.fromOffset(12, 140),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 1,
-            }, popup)
-            addCorner(hueBar, 6)
-            create("UIGradient", {
-                Rotation = 90,
-                Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
-                    ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)),
-                    ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)),
-                    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
-                    ColorSequenceKeypoint.new(0.667, Color3.fromRGB(0, 0, 255)),
-                    ColorSequenceKeypoint.new(0.833, Color3.fromRGB(255, 0, 255)),
-                    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
-                }),
-            }, hueBar)
-            local hueCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0.5, 0, hue, 0),
-                Size = UDim2.fromOffset(18, 4),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 2,
-            }, hueBar)
-            addCorner(hueCursor, 2)
-            addStroke(hueCursor, Color3.new(0, 0, 0), 1, 0.3)
-
-            local alphaBar = create("Frame", {
-                Position = UDim2.fromOffset(174, 10),
-                Size = UDim2.fromOffset(12, 140),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 1,
-            }, popup)
-            addCorner(alphaBar, 6)
-            create("UIGradient", {
-                Rotation = 90,
-                Transparency = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0, 0),
-                    NumberSequenceKeypoint.new(1, 1),
-                }),
-            }, alphaBar)
-            local alphaCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0.5, 0, transparency, 0),
-                Size = UDim2.fromOffset(18, 4),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 2,
-            }, alphaBar)
-            addCorner(alphaCursor, 2)
-            addStroke(alphaCursor, Color3.new(0, 0, 0), 1, 0.3)
-
-            local hexBox = create("TextBox", {
-                Position = UDim2.fromOffset(10, 156),
-                Size = UDim2.fromOffset(104, 22),
-                BackgroundColor3 = theme.Surface,
-                BorderSizePixel = 0,
-                Font = FONT_MONO,
-                Text = colorToHex(defaultColor),
-                PlaceholderText = "#RRGGBB",
-                PlaceholderColor3 = theme.Muted,
-                TextEditable = true,
-                ClearTextOnFocus = false,
-                TextSize = 11,
-                TextXAlignment = Enum.TextXAlignment.Center,
-                TextColor3 = theme.Text,
-                ZIndex = LAYERS.Popover + 1,
-            }, popup)
-            addCorner(hexBox, 5)
-            local hexStroke = addStroke(hexBox, theme.Stroke, 1, 0.3)
-
-            local function makeSmallButton(x, textValue)
-                local button = create("TextButton", {
-                    Position = UDim2.fromOffset(x, 156),
-                    Size = UDim2.fromOffset(46, 22),
-                    BackgroundColor3 = theme.Surface,
-                    BorderSizePixel = 0,
-                    Font = FONT_MEDIUM,
-                    Text = textValue,
-                    TextSize = 10,
-                    TextColor3 = theme.Text,
-                    AutoButtonColor = false,
-                    ZIndex = LAYERS.Popover + 1,
-                }, popup)
-                addCorner(button, 5)
-                local stroke = addStroke(button, theme.Stroke, 1, 0.3)
-                return button, stroke
-            end
-            local copyButton, copyStroke = makeSmallButton(120, "Copy")
-            local pasteButton, pasteStroke = makeSmallButton(170, "Paste")
-
-            local PRESET_HEX = {
-                "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
-                "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
-            }
-            local recentColors = {}
-            local recentSwatches = {}
-
-            bindTheme(function(active)
-                popup.BackgroundColor3 = active.SurfaceAlt
-                popupStroke.Color = active.Stroke
-                chipStroke.Color = active.Stroke
-                saturationStroke.Color = active.Stroke
-                hexBox.BackgroundColor3 = active.Surface
-                hexBox.TextColor3 = active.Text
-                hexBox.PlaceholderColor3 = active.Muted
-                hexStroke.Color = active.Stroke
-                copyButton.BackgroundColor3 = active.Surface
-                copyButton.TextColor3 = active.Text
-                copyStroke.Color = active.Stroke
-                pasteButton.BackgroundColor3 = active.Surface
-                pasteButton.TextColor3 = active.Text
-                pasteStroke.Color = active.Stroke
-            end)
-
-            local hexFocused = false
             local inlineHandle = {}
-            local applyColor = nil
-
-            local function render(fire)
-                color = Color3.fromHSV(hue, saturation, value)
-                saturationBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
-                saturationCursor.Position = UDim2.new(saturation, 0, 1 - value, 0)
-                hueCursor.Position = UDim2.new(0.5, 0, hue, 0)
-                alphaBar.BackgroundColor3 = color
-                alphaCursor.Position = UDim2.new(0.5, 0, transparency, 0)
-                chip.BackgroundColor3 = color
-                chip.BackgroundTransparency = transparency
-                if not hexFocused then
-                    hexBox.Text = colorToHex(color)
-                end
-                emitChange(inlineHandle)
-                if fire then
-                    fireCallback(callback, color, transparency)
-                end
-            end
-
-            local function rebuildRecents()
-                for _, button in ipairs(recentSwatches) do
-                    if button and button.Parent then
-                        button:Destroy()
+            local picker = makeColorPickerPopup(chip, {
+                compact = true,
+                initialColor = defaultColor,
+                initialTransparency = 0,
+                callback = callback,
+                anchorStroke = chipStroke,
+                onRender = function(color, transp)
+                    if inlineHandle and not inlineHandle._destroyed then
+                        emitChange(inlineHandle)
                     end
-                end
-                table.clear(recentSwatches)
-                for index, hex in ipairs(recentColors) do
-                    local c = hexToColor(hex)
-                    if c then
-                        local button = create("TextButton", {
-                            Position = UDim2.fromOffset(10 + (index - 1) * 22, 212),
-                            Size = UDim2.fromOffset(18, 18),
-                            BackgroundColor3 = c,
-                            BorderSizePixel = 0,
-                            Text = "",
-                            AutoButtonColor = false,
-                            ZIndex = LAYERS.Popover + 1,
-                        }, popup)
-                        addCorner(button, 4)
-                        addStroke(button, theme.Stroke, 1, 0.2)
-                        addConn(button.MouseButton1Click:Connect(function()
-                            applyColor(c, 0, true, true)
-                        end))
-                        table.insert(recentSwatches, button)
-                    end
-                end
-            end
-
-            local function rememberCurrent()
-                local hex = colorToHex(Color3.fromHSV(hue, saturation, value))
-                for index, existing in ipairs(recentColors) do
-                    if existing == hex then
-                        table.remove(recentColors, index)
-                        break
-                    end
-                end
-                table.insert(recentColors, 1, hex)
-                while #recentColors > 8 do
-                    table.remove(recentColors)
-                end
-                rebuildRecents()
-            end
-
-            local isOpen = false
-            local closeToken = 0
-            local activeDrag = nil
-            local function stopDrag()
-                activeDrag = nil
-            end
-            table.insert(dragStops, stopDrag)
-
-            local function updateDrag()
-                if not activeDrag or not isOpen or not popup.Parent then
-                    stopDrag()
-                    return
-                end
-                local rawMouse = UserInputService:GetMouseLocation()
-                local inset = GuiService:GetGuiInset()
-                local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
-                if activeDrag == "hue" then
-                    hue = math.clamp(
-                        (mouse.Y - hueBar.AbsolutePosition.Y)
-                            / math.max(hueBar.AbsoluteSize.Y, 1), 0, 1)
-                elseif activeDrag == "alpha" then
-                    transparency = math.clamp(
-                        (mouse.Y - alphaBar.AbsolutePosition.Y)
-                            / math.max(alphaBar.AbsoluteSize.Y, 1), 0, 1)
-                else
-                    saturation = math.clamp(
-                        (mouse.X - saturationBox.AbsolutePosition.X)
-                            / math.max(saturationBox.AbsoluteSize.X, 1), 0, 1)
-                    value = 1 - math.clamp(
-                        (mouse.Y - saturationBox.AbsolutePosition.Y)
-                            / math.max(saturationBox.AbsoluteSize.Y, 1), 0, 1)
-                end
-                render(true)
-            end
-
-            local function startDrag(kind)
-                beginDrag(alphaBar, updateDrag, stopDrag)
-                activeDrag = kind
-                updateDrag()
-            end
-
-            local function close()
-                if not isOpen then
-                    return
-                end
-                isOpen = false
-                closeToken = closeToken + 1
-                local token = closeToken
-                stopDrag()
-                safeTween(popup, ANIM.Fast, { Size = UDim2.fromOffset(POPUP_W, 0) })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
-                local gen = generation
-                task.delay(0.16, function()
-                    if gen ~= generation or Window._destroyed then
-                        return
-                    end
-                    if token == closeToken and not isOpen and popup.Parent then
-                        popup.Visible = false
-                    end
-                end)
-            end
-            local popoverEntry = registerPopover(close, function()
-                return isOpen
-            end, function(mouse)
-                return isInside(popup, mouse) or isInside(chip, mouse)
-            end)
-
-            local function open()
-                closePopovers(close)
-                isOpen = true
-                closeToken = closeToken + 1
-                local position = chip.AbsolutePosition
-                local size = chip.AbsoluteSize
-                local screen = screenGui.AbsoluteSize
-                local x = math.clamp(
-                    position.X + size.X - POPUP_W, 8,
-                    math.max(8, screen.X - POPUP_W - 8))
-                local y = position.Y + size.Y + 6
-                if y + POPUP_H > screen.Y - 8 then
-                    y = math.max(8, position.Y - POPUP_H - 6)
-                end
-                popup.Position = UDim2.fromOffset(x, y)
-                popup.Size = UDim2.fromOffset(POPUP_W, 0)
-                popup.Visible = true
-                safeTween(popup, ANIM.Normal, { Size = UDim2.fromOffset(POPUP_W, POPUP_H) })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
-            end
-
-            addConn(chip.MouseButton1Click:Connect(function()
-                if isOpen then
-                    close()
-                else
-                    open()
-                end
-            end))
-
-            local function addHitbox(x, y, width, height, kind)
-                local hitbox = create("TextButton", {
-                    Position = UDim2.fromOffset(x, y),
-                    Size = UDim2.fromOffset(width, height),
-                    BackgroundTransparency = 1,
-                    Text = "",
-                    Active = false,
-                    AutoButtonColor = false,
-                    ZIndex = LAYERS.Popover + 3,
-                }, popup)
-                addConn(hitbox.InputBegan:Connect(function(input)
-                    if input.UserInputType == Enum.UserInputType.MouseButton1
-                        or input.UserInputType == Enum.UserInputType.Touch then
-                        startDrag(kind)
-                    end
-                end))
-            end
-            addHitbox(10, 10, 140, 140, "saturation")
-            addHitbox(156, 10, 12, 140, "hue")
-            addHitbox(174, 10, 12, 140, "alpha")
-
-            -- Preset swatches.
-            for index, hex in ipairs(PRESET_HEX) do
-                local preset = hexToColor(hex)
-                if preset then
-                    local button = create("TextButton", {
-                        Position = UDim2.fromOffset(10 + (index - 1) * 24, 184),
-                        Size = UDim2.fromOffset(20, 20),
-                        BackgroundColor3 = preset,
-                        BorderSizePixel = 0,
-                        Text = "",
-                        AutoButtonColor = false,
-                        ZIndex = LAYERS.Popover + 1,
-                    }, popup)
-                    addCorner(button, 4)
-                    addStroke(button, theme.Stroke, 1, 0.2)
-                    addConn(button.MouseButton1Click:Connect(function()
-                        applyColor(preset, 0, true, true)
-                    end))
-                end
-            end
-
-            addConn(hexBox.Focused:Connect(function()
-                hexFocused = true
-                hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
-            end))
-            addConn(hexBox.FocusLost:Connect(function()
-                hexFocused = false
-                local parsedColor, parsedTransparency = parseHexColor(hexBox.Text)
-                if parsedColor then
-                    applyColor(parsedColor, parsedTransparency, true, true)
-                else
-                    hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
-                end
-            end))
-
-            addConn(copyButton.MouseButton1Click:Connect(function()
-                local c = Color3.fromHSV(hue, saturation, value)
-                local hex = colorToHex(c)
-                if transparency > 0 then
-                    hex = hex .. string.format("%02X", clampChannel((1 - transparency) * 255))
-                end
-                copyToClipboard(hex)
-                copyButton.Text = "Copied"
-                local gen = generation
-                task.delay(1, function()
-                    if Window._destroyed or gen ~= generation then
-                        return
-                    end
-                    if copyButton.Parent then
-                        copyButton.Text = "Copy"
-                    end
-                end)
-            end))
-            addConn(pasteButton.MouseButton1Click:Connect(function()
-                if type(env.ReadClipboard) ~= "function" then
-                    return
-                end
-                local ok, clip = pcall(env.ReadClipboard)
-                if not ok or type(clip) ~= "string" then
-                    return
-                end
-                local parsedColor, parsedTransparency = parseHexColor(clip)
-                if parsedColor then
-                    applyColor(parsedColor, parsedTransparency or 0, true, true)
-                end
-            end))
-
-            applyColor = function(value, nextTransparency, fire, remember)
-                if type(value) == "string" then
-                    local parsedColor, parsedTransparency = parseHexColor(value)
-                    if not parsedColor then
-                        return false
-                    end
-                    value = parsedColor
-                    if nextTransparency == nil then
-                        nextTransparency = parsedTransparency
-                    end
-                end
-                if typeof(value) ~= "Color3" then
-                    return false
-                end
-                hue, saturation, value = value:ToHSV()
-                if nextTransparency ~= nil then
-                    transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
-                end
-                if remember then
-                    rememberCurrent()
-                end
-                render(fire == true)
-                return true
-            end
-
-            render(false)
-            rebuildRecents()
+                end,
+            })
+            local popup = picker.popup
+            local applyColor = picker.applyColor
+            local render = picker.render
+            local open = picker.open
+            local close = picker.close
+            local popoverEntry = picker.popoverEntry
 
             inlineHandle.Set = function(a, b, c)
                 local value, silent
@@ -3922,10 +4097,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 return applyColor(value, nil, silent ~= true, true)
             end
             inlineHandle.Get = function()
-                return Color3.fromHSV(hue, saturation, value)
+                return picker.getColor()
             end
             inlineHandle.GetTransparency = function()
-                return transparency
+                return picker.getTransparency()
             end
             inlineHandle.SetTransparency = function(a, b, c)
                 local val, silent
@@ -3938,11 +4113,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
                 if number == nil then
                     return false
                 end
-                transparency = math.clamp(number, 0, 1)
-                chip.BackgroundTransparency = transparency
-                render(false)
+                picker.setTransparencyNumber(number)
+                chip.BackgroundTransparency = picker.getTransparency()
                 if silent ~= true then
-                    fireCallback(callback, Color3.fromHSV(hue, saturation, value), transparency)
+                    fireCallback(callback, picker.getColor(), picker.getTransparency())
                 end
                 return true
             end
@@ -3976,7 +4150,6 @@ function XELIB:MakeWindow(config: WindowConfig?)
             registerFlag(flag, "color", inlineHandle, type(flag) == "string" and flag ~= "" and flag or "inline")
             return inlineHandle
         end
-
         -- Adds AttachKeybind and AttachColorPicker to a row handle.
         -- rawset is used because wrapped handles forward writes to Instance.
         local function addInlineMethods(handle, row)
@@ -5688,36 +5861,13 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     if processed then
                         return
                     end
-                    if input.UserInputType == Enum.UserInputType.Keyboard then
-                        -- Escape cancels capture instead of binding Escape.
-                        if input.KeyCode == Enum.KeyCode.Escape
-                            or input.KeyCode == Enum.KeyCode.ButtonB then
-                            finish(nil)
-                        elseif input.KeyCode == Enum.KeyCode.Backspace
-                            or input.KeyCode == Enum.KeyCode.Delete then
-                            -- Backspace or Delete clears the bind (None).
-                            finish(Enum.KeyCode.Unknown)
-                        else
-                            finish(input.KeyCode)
-                        end
-                    elseif input.UserInputType == Enum.UserInputType.MouseButton1
-                        or input.UserInputType == Enum.UserInputType.MouseButton2
-                        or input.UserInputType == Enum.UserInputType.MouseButton3 then
-                        -- Mouse buttons are valid binds.
-                        finish(input.UserInputType)
-                    elseif input.UserInputType == Enum.UserInputType.Touch then
-                        -- A touch tap binds to the Touch trigger.
-                        finish(input.UserInputType)
-                    elseif input.UserInputType == Enum.UserInputType.Gamepad1
-                        and input.KeyCode ~= Enum.KeyCode.Unknown then
-                        -- Gamepad buttons are valid binds. B still cancels.
-                        if input.KeyCode == Enum.KeyCode.ButtonB then
-                            finish(nil)
-                        else
-                            finish(input.KeyCode)
-                        end
-                    elseif input.KeyCode == Enum.KeyCode.ButtonB then
+                    local result = classifyKeyInput(input)
+                    if result == "cancel" then
                         finish(nil)
+                    elseif result == "clear" then
+                        finish(Enum.KeyCode.Unknown)
+                    elseif result ~= nil then
+                        finish(result)
                     end
                 end)
                 table.insert(Window._connections, connection)
@@ -5948,8 +6098,6 @@ function XELIB:MakeWindow(config: WindowConfig?)
             end
 
             local hue, saturation, value = defaultColor:ToHSV()
-            -- Transparency: 0 is opaque, 1 is fully clear. Roblox Color3 has
-            -- no alpha, so the picker keeps it next to the color.
             local transparency = 0
             local handle = nil
 
@@ -5970,502 +6118,26 @@ function XELIB:MakeWindow(config: WindowConfig?)
             addCorner(swatch, 6)
             local swatchStroke = addStroke(swatch, theme.Stroke, 1, 0.1)
 
-            local POPUP_W = 236
-            local POPUP_H = 288
-            local popup = create("Frame", {
-                Size = UDim2.fromOffset(POPUP_W, 0),
-                BackgroundColor3 = theme.SurfaceAlt,
-                BorderSizePixel = 0,
-                ClipsDescendants = true,
-                Visible = false,
-                ZIndex = LAYERS.Popover + 10,
-            }, screenGui)
-            table.insert(ownedInstances, popup)
-            addCorner(popup, 8)
-            local popupStroke = addStroke(popup, theme.Stroke, 1, 0)
-
-            local saturationBox = create("ImageLabel", {
-                Position = UDim2.fromOffset(12, 12),
-                Size = UDim2.fromOffset(150, 150),
-                BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
-                Image = "rbxassetid://4155801252",
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-            addCorner(saturationBox, 4)
-            local saturationStroke = addStroke(saturationBox, theme.Stroke, 1, 0.6)
-
-            local saturationCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(saturation, 0, 1 - value, 0),
-                Size = UDim2.fromOffset(10, 10),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 12,
-            }, saturationBox)
-            addCorner(saturationCursor, 5)
-            addStroke(saturationCursor, Color3.new(0, 0, 0), 1, 0.25)
-
-            local hueBar = create("Frame", {
-                Position = UDim2.fromOffset(170, 12),
-                Size = UDim2.fromOffset(12, 150),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-            addCorner(hueBar, 6)
-            create("UIGradient", {
-                Rotation = 90,
-                Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
-                    ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)),
-                    ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)),
-                    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
-                    ColorSequenceKeypoint.new(0.667, Color3.fromRGB(0, 0, 255)),
-                    ColorSequenceKeypoint.new(0.833, Color3.fromRGB(255, 0, 255)),
-                    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
-                }),
-            }, hueBar)
-
-            local hueCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0.5, 0, hue, 0),
-                Size = UDim2.fromOffset(18, 4),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 12,
-            }, hueBar)
-            addCorner(hueCursor, 2)
-            addStroke(hueCursor, Color3.new(0, 0, 0), 1, 0.3)
-
-            -- Alpha bar: color at the top (opaque), clear at the bottom.
-            local alphaBar = create("Frame", {
-                Position = UDim2.fromOffset(190, 12),
-                Size = UDim2.fromOffset(12, 150),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-            addCorner(alphaBar, 6)
-            local alphaGradient = create("UIGradient", {
-                Rotation = 90,
-                Transparency = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0, 0),
-                    NumberSequenceKeypoint.new(1, 1),
-                }),
-            }, alphaBar)
-            local alphaCursor = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0.5, 0, transparency, 0),
-                Size = UDim2.fromOffset(18, 4),
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BorderSizePixel = 0,
-                ZIndex = LAYERS.Popover + 12,
-            }, alphaBar)
-            addCorner(alphaCursor, 2)
-            addStroke(alphaCursor, Color3.new(0, 0, 0), 1, 0.3)
-
-            local hexBox = create("TextBox", {
-                Position = UDim2.fromOffset(12, 172),
-                Size = UDim2.fromOffset(108, 24),
-                BackgroundColor3 = theme.Surface,
-                BorderSizePixel = 0,
-                Font = FONT_MONO,
-                Text = colorToHex(defaultColor),
-                PlaceholderText = "#RRGGBB",
-                PlaceholderColor3 = theme.Muted,
-                TextEditable = true,
-                ClearTextOnFocus = false,
-                TextSize = 11,
-                TextXAlignment = Enum.TextXAlignment.Center,
-                TextColor3 = theme.Text,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-            addCorner(hexBox, 5)
-            local hexStroke = addStroke(hexBox, theme.Stroke, 1, 0.3)
-
-            local function makeSmallButton(x, textValue)
-                local button = create("TextButton", {
-                    Position = UDim2.fromOffset(x, 172),
-                    Size = UDim2.fromOffset(48, 24),
-                    BackgroundColor3 = theme.Surface,
-                    BorderSizePixel = 0,
-                    Font = FONT_MEDIUM,
-                    Text = textValue,
-                    TextSize = 10,
-                    TextColor3 = theme.Text,
-                    AutoButtonColor = false,
-                    ZIndex = LAYERS.Popover + 11,
-                }, popup)
-                addCorner(button, 5)
-                local stroke = addStroke(button, theme.Stroke, 1, 0.3)
-                return button, stroke
-            end
-            local copyButton, copyStroke = makeSmallButton(126, "Copy")
-            local pasteButton, pasteStroke = makeSmallButton(176, "Paste")
-
-            local presetsLabel = create("TextLabel", {
-                BackgroundTransparency = 1,
-                Position = UDim2.fromOffset(12, 202),
-                Size = UDim2.new(1, -24, 0, 12),
-                Font = FONT_MEDIUM,
-                Text = "PRESETS",
-                TextSize = 9,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextColor3 = theme.Muted,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-            local recentsLabel = create("TextLabel", {
-                BackgroundTransparency = 1,
-                Position = UDim2.fromOffset(12, 246),
-                Size = UDim2.new(1, -24, 0, 12),
-                Font = FONT_MEDIUM,
-                Text = "RECENT",
-                TextSize = 9,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextColor3 = theme.Muted,
-                ZIndex = LAYERS.Popover + 11,
-            }, popup)
-
-            local PRESET_HEX = {
-                "#FFFFFF", "#000000", "#FF3B3B", "#FF9F1C",
-                "#FFD60A", "#32D74B", "#0A84FF", "#BF5AF2",
-            }
-            local recentColors = {}
-            local recentSwatches = {}
-
-            bindTheme(function(active)
-                popup.BackgroundColor3 = active.SurfaceAlt
-                popupStroke.Color = active.Stroke
-                swatchStroke.Color = active.Stroke
-                saturationStroke.Color = active.Stroke
-                hexBox.BackgroundColor3 = active.Surface
-                hexBox.TextColor3 = active.Text
-                hexBox.PlaceholderColor3 = active.Muted
-                hexStroke.Color = active.Stroke
-                copyButton.BackgroundColor3 = active.Surface
-                copyButton.TextColor3 = active.Text
-                copyStroke.Color = active.Stroke
-                pasteButton.BackgroundColor3 = active.Surface
-                pasteButton.TextColor3 = active.Text
-                pasteStroke.Color = active.Stroke
-                presetsLabel.TextColor3 = active.Muted
-                recentsLabel.TextColor3 = active.Muted
-            end)
-
-            local hexFocused = false
-            local applyColor = nil
-
-            local function render(fire)
-                local color = Color3.fromHSV(hue, saturation, value)
-
-                saturationBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
-                saturationCursor.Position = UDim2.new(saturation, 0, 1 - value, 0)
-                hueCursor.Position = UDim2.new(0.5, 0, hue, 0)
-                alphaBar.BackgroundColor3 = color
-                alphaCursor.Position = UDim2.new(0.5, 0, transparency, 0)
-                swatch.BackgroundColor3 = color
-                swatch.BackgroundTransparency = transparency
-                if not hexFocused then
-                    hexBox.Text = colorToHex(color)
-                end
-                if handle then
-                    emitChange(handle)
-                end
-
-                if fire then
-                    fireCallback(callback, color, transparency)
-                end
-            end
-
-            -- Recent swatches. Each click applies that color.
-            local function rebuildRecents()
-                for _, button in ipairs(recentSwatches) do
-                    if button and button.Parent then
-                        button:Destroy()
+            local picker = makeColorPickerPopup(swatch, {
+                compact = false,
+                initialColor = defaultColor,
+                initialTransparency = 0,
+                callback = callback,
+                anchorStroke = swatchStroke,
+                onRender = function(color, transp)
+                    if handle then
+                        emitChange(handle)
                     end
-                end
-                table.clear(recentSwatches)
-                for index, hex in ipairs(recentColors) do
-                    local color = hexToColor(hex)
-                    if color then
-                        local button = create("TextButton", {
-                            Position = UDim2.fromOffset(12 + (index - 1) * 24, 260),
-                            Size = UDim2.fromOffset(20, 20),
-                            BackgroundColor3 = color,
-                            BorderSizePixel = 0,
-                            Text = "",
-                            AutoButtonColor = false,
-                            ZIndex = LAYERS.Popover + 11,
-                        }, popup)
-                        addCorner(button, 4)
-                        addStroke(button, theme.Stroke, 1, 0.2)
-                        addConn(button.MouseButton1Click:Connect(function()
-                            applyColor(color, 0, true, true)
-                        end))
-                        table.insert(recentSwatches, button)
-                    end
-                end
-            end
+                end,
+            })
+            local popup = picker.popup
+            local applyColor = picker.applyColor
+            local render = picker.render
+            local open = picker.open
+            local close = picker.close
+            local isOpen = picker.isOpen
+            local popoverEntry = picker.popoverEntry
 
-            local function rememberCurrent()
-                local hex = colorToHex(Color3.fromHSV(hue, saturation, value))
-                if hex == nil then
-                    return
-                end
-                for index, existing in ipairs(recentColors) do
-                    if existing == hex then
-                        table.remove(recentColors, index)
-                        break
-                    end
-                end
-                table.insert(recentColors, 1, hex)
-                while #recentColors > 8 do
-                    table.remove(recentColors)
-                end
-                rebuildRecents()
-            end
-
-            local isOpen = false
-            local activeDrag = nil
-
-            local function stopDrag()
-                activeDrag = nil
-            end
-            table.insert(dragStops, stopDrag)
-
-            local function updateDrag()
-                if not activeDrag or not isOpen or not popup.Parent then
-                    stopDrag()
-                    return
-                end
-
-                local rawMouse = UserInputService:GetMouseLocation()
-                local inset = GuiService:GetGuiInset()
-                local mouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
-
-                if activeDrag == "hue" then
-                    hue = math.clamp(
-                        (mouse.Y - hueBar.AbsolutePosition.Y)
-                            / math.max(hueBar.AbsoluteSize.Y, 1),
-                        0,
-                        1
-                    )
-                elseif activeDrag == "alpha" then
-                    transparency = math.clamp(
-                        (mouse.Y - alphaBar.AbsolutePosition.Y)
-                            / math.max(alphaBar.AbsoluteSize.Y, 1),
-                        0,
-                        1
-                    )
-                else
-                    saturation = math.clamp(
-                        (mouse.X - saturationBox.AbsolutePosition.X)
-                            / math.max(saturationBox.AbsoluteSize.X, 1),
-                        0,
-                        1
-                    )
-                    value = 1 - math.clamp(
-                        (mouse.Y - saturationBox.AbsolutePosition.Y)
-                            / math.max(saturationBox.AbsoluteSize.Y, 1),
-                        0,
-                        1
-                    )
-                end
-
-                render(true)
-            end
-
-            local function startDrag(kind)
-                -- beginDrag may stop a previous drag first. Set the new kind
-                -- after that, so the old stop does not clear it.
-                beginDrag(alphaBar, updateDrag, stopDrag)
-                activeDrag = kind
-                updateDrag()
-            end
-
-            local closeToken = 0
-            local function close()
-                if not isOpen then
-                    return
-                end
-                isOpen = false
-                closeToken = closeToken + 1
-                local token = closeToken
-                stopDrag()
-                safeTween(popup, ANIM.Fast, {
-                    Size = UDim2.fromOffset(POPUP_W, 0),
-                })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 1 })
-                local gen = generation
-                task.delay(0.16, function()
-                    if gen ~= generation or Window._destroyed then
-                        return
-                    end
-                    if token == closeToken and not isOpen and popup.Parent then
-                        popup.Visible = false
-                    end
-                end)
-            end
-            local popoverEntry = registerPopover(close, function()
-                return isOpen
-            end, function(mouse)
-                return isInside(popup, mouse) or isInside(swatch, mouse)
-            end)
-
-            local function open()
-                closePopovers(close)
-                isOpen = true
-                closeToken = closeToken + 1
-
-                local position = swatch.AbsolutePosition
-                local size = swatch.AbsoluteSize
-                local screen = screenGui.AbsoluteSize
-
-                local x = math.clamp(
-                    position.X + size.X - POPUP_W,
-                    8,
-                    math.max(8, screen.X - POPUP_W - 8)
-                )
-                local y = position.Y + size.Y + 6
-                if y + POPUP_H > screen.Y - 8 then
-                    y = math.max(8, position.Y - POPUP_H - 6)
-                end
-
-                popup.Position = UDim2.fromOffset(x, y)
-                popup.Size = UDim2.fromOffset(POPUP_W, 0)
-                popup.Visible = true
-                safeTween(popup, ANIM.Normal, {
-                    Size = UDim2.fromOffset(POPUP_W, POPUP_H),
-                })
-                safeTween(popupStroke, ANIM.Fast, { Transparency = 0 })
-            end
-
-            addConn(swatch.MouseButton1Click:Connect(function()
-                if isOpen then
-                    close()
-                else
-                    open()
-                end
-            end))
-
-            local function addHitbox(x, y, width, height, kind)
-                local hitbox = create("TextButton", {
-                    Position = UDim2.fromOffset(x, y),
-                    Size = UDim2.fromOffset(width, height),
-                    BackgroundTransparency = 1,
-                    Text = "",
-                    Active = false,
-                    AutoButtonColor = false,
-                    ZIndex = LAYERS.Popover + 13,
-                }, popup)
-                addConn(hitbox.InputBegan:Connect(function(input)
-                    if input.UserInputType == Enum.UserInputType.MouseButton1
-                        or input.UserInputType == Enum.UserInputType.Touch then
-                        startDrag(kind)
-                    end
-                end))
-            end
-            addHitbox(12, 12, 150, 150, "saturation")
-            addHitbox(170, 12, 12, 150, "hue")
-            addHitbox(190, 12, 12, 150, "alpha")
-
-            -- Hex input: type a value and press Enter or click away.
-            addConn(hexBox.Focused:Connect(function()
-                hexFocused = true
-                hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
-            end))
-            addConn(hexBox.FocusLost:Connect(function()
-                hexFocused = false
-                local parsedColor, parsedTransparency = parseHexColor(hexBox.Text)
-                if parsedColor then
-                    applyColor(parsedColor, parsedTransparency or transparency, true, true)
-                else
-                    hexBox.Text = colorToHex(Color3.fromHSV(hue, saturation, value))
-                end
-            end))
-
-            addConn(copyButton.MouseButton1Click:Connect(function()
-                local color = Color3.fromHSV(hue, saturation, value)
-                local hex = colorToHex(color)
-                if transparency > 0 then
-                    local alphaByte = clampChannel((1 - transparency) * 255)
-                    hex = hex .. string.format("%02X", alphaByte)
-                end
-                copyToClipboard(hex)
-                copyButton.Text = "Copied"
-                local gen = generation
-                task.delay(1, function()
-                    if Window._destroyed or gen ~= generation then
-                        return
-                    end
-                    if copyButton.Parent then
-                        copyButton.Text = "Copy"
-                    end
-                end)
-            end))
-            addConn(pasteButton.MouseButton1Click:Connect(function()
-                if type(env.ReadClipboard) ~= "function" then
-                    return
-                end
-                local ok, clip = pcall(env.ReadClipboard)
-                if not ok or type(clip) ~= "string" then
-                    return
-                end
-                local parsedColor, parsedTransparency = parseHexColor(clip)
-                if parsedColor then
-                    applyColor(parsedColor, parsedTransparency or 0, true, true)
-                end
-            end))
-
-            -- Preset swatches.
-            for index, hex in ipairs(PRESET_HEX) do
-                local color = hexToColor(hex)
-                if color then
-                    local button = create("TextButton", {
-                        Position = UDim2.fromOffset(12 + (index - 1) * 26, 216),
-                        Size = UDim2.fromOffset(22, 22),
-                        BackgroundColor3 = color,
-                        BorderSizePixel = 0,
-                        Text = "",
-                        AutoButtonColor = false,
-                        ZIndex = LAYERS.Popover + 11,
-                    }, popup)
-                    addCorner(button, 4)
-                    addStroke(button, theme.Stroke, 1, 0.2)
-                    addConn(button.MouseButton1Click:Connect(function()
-                        applyColor(color, 0, true, true)
-                    end))
-                end
-            end
-
-            applyColor = function(color, nextTransparency, fire, remember)
-                if type(color) == "string" then
-                    local parsedColor, parsedTransparency = parseHexColor(color)
-                    if not parsedColor then
-                        return false
-                    end
-                    color = parsedColor
-                    if nextTransparency == nil then
-                        nextTransparency = parsedTransparency
-                    end
-                end
-                if typeof(color) ~= "Color3" then
-                    return false
-                end
-                hue, saturation, value = color:ToHSV()
-                if nextTransparency ~= nil then
-                    transparency = math.clamp(finiteNumber(nextTransparency) or 0, 0, 1)
-                end
-                if remember then
-                    rememberCurrent()
-                end
-                render(fire == true)
-                return true
-            end
-
-            render(false)
-            rebuildRecents()
             attachTooltip(row, description)
             local entry = addEntry(row, key, false, description)
 
@@ -6484,10 +6156,10 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return applyColor(color, nil, silent ~= true, true)
                 end,
                 Get = function()
-                    return Color3.fromHSV(hue, saturation, value)
+                    return picker.getColor()
                 end,
                 GetTransparency = function()
-                    return transparency
+                    return picker.getTransparency()
                 end,
                 SetTransparency = function(a, b, c)
                     local newValue, silent
@@ -6504,13 +6176,12 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     if number < 0 or number > 1 then
                         warn("[XELIB] SetTransparency: value out of range 0..1; clamped")
                     end
-                    transparency = math.clamp(number, 0, 1)
-                    render(false)
+                    picker.setTransparencyNumber(number)
                     if silent ~= true then
                         fireCallback(
                             callback,
-                            Color3.fromHSV(hue, saturation, value),
-                            transparency
+                            picker.getColor(),
+                            picker.getTransparency()
                         )
                     end
                     return true
@@ -6540,6 +6211,8 @@ function XELIB:MakeWindow(config: WindowConfig?)
                     return true
                 end,
             }
+            -- expose hue/saturation/value/transparency via closures already captured
+            -- (handle.Get reads outer hue/saturation/value which helper mutates)
             attachVisibility(handle, entry)
             registerFlag(flag, "color", handle, name)
             return handle
